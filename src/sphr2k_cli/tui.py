@@ -6,7 +6,7 @@ from sphr2k_cli.kube import K8s
 
 
 def apply_action(k: K8s, apps: list[dict], keys: Iterable[str], kind: str) -> list[str]:
-    """Apply `kind` (sync|force|disable|enable) to the apps identified by `ns/name` keys.
+    """Apply `kind` (sync|force|disable|enable|toggle) to the apps identified by `ns/name` keys.
 
     Returns the list of keys that were actually acted on.
     """
@@ -24,6 +24,11 @@ def apply_action(k: K8s, apps: list[dict], keys: Iterable[str], kind: str) -> li
             k.disable_autosync(app)
         elif kind == "enable":
             k.enable_autosync(app)
+        elif kind == "toggle":
+            if app.get("autosync") == "on":
+                k.disable_autosync(app)
+            else:
+                k.enable_autosync(app)
         else:
             continue
         acted.append(key)
@@ -36,14 +41,18 @@ def run_tui(k: K8s) -> None:
     from textual.containers import Container
     from textual.widgets import DataTable, Footer, Header
 
+    MARK = "✓"
+
     class ArgoTui(App):
-        CSS = "DataTable { height: 1fr; }"
+        CSS = """
+        DataTable { height: 1fr; }
+        """
         BINDINGS = [  # noqa: RUF012
             Binding("enter", "act('sync')", "Sync"),
             Binding("ctrl+f", "act('force')", "Force sync"),
-            Binding("ctrl+a", "act('disable')", "Disable sync"),
+            Binding("ctrl+a", "act('toggle')", "Toggle autosync"),
             Binding("ctrl+e", "act('enable')", "Enable sync"),
-            Binding("space", "toggle_mark", "Mark row"),
+            Binding("tab", "toggle_mark", "Mark row", show=True),
             Binding("r", "refresh", "Refresh"),
             Binding("q", "quit", "Quit"),
         ]
@@ -67,10 +76,12 @@ def run_tui(k: K8s) -> None:
             table = self.query_one(DataTable)
             table.clear(columns=False)
             if not table.columns:
+                table.add_column(" ", key="MARK")
                 table.add_columns("NAMESPACE", "NAME", "HEALTH", "SYNC", "AUTOSYNC", "REVISION")
             for app in self.apps:
                 key = f"{app['namespace']}/{app['name']}"
                 table.add_row(
+                    " ",
                     app["namespace"],
                     app["name"],
                     app["health"],
@@ -85,18 +96,18 @@ def run_tui(k: K8s) -> None:
                 return list(self.marked)
             table = self.query_one(DataTable)
             row = table.get_row_at(table.cursor_row)
-            return [f"{row[0]}/{row[1]}"]
+            return [f"{row[1]}/{row[2]}"]
 
         def action_toggle_mark(self) -> None:
             table = self.query_one(DataTable)
             row = table.get_row_at(table.cursor_row)
-            key = f"{row[0]}/{row[1]}"
+            key = f"{row[1]}/{row[2]}"
             if key in self.marked:
                 self.marked.discard(key)
-                self.notify(f"unmarked {key}")
+                table.update_cell(key, "MARK", " ")
             else:
                 self.marked.add(key)
-                self.notify(f"marked {key}")
+                table.update_cell(key, "MARK", MARK)
 
         def action_refresh(self) -> None:
             self.apps = self.kube.list_applications()
@@ -105,9 +116,7 @@ def run_tui(k: K8s) -> None:
 
         def action_act(self, kind: str) -> None:
             keys = self._selected_keys()
-            acted = apply_action(self.kube, self.apps, keys, kind)
-            for key in acted:
-                self.notify(f"{kind} -> {key}")
+            apply_action(self.kube, self.apps, keys, kind)
             self.action_refresh()
 
     apps = k.list_applications()

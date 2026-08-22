@@ -34,6 +34,17 @@ def test_apply_action_disable_enable():
     assert k.calls == [("disable", "envoy"), ("enable", "envoy")]
 
 
+def test_apply_action_toggle():
+    on = [{"namespace": "argocd", "name": "envoy", "autosync": "on"}]
+    off = [{"namespace": "argocd", "name": "envoy", "autosync": "off"}]
+    k = FakeK()
+    tui.apply_action(k, on, ["argocd/envoy"], "toggle")
+    assert k.calls == [("disable", "envoy")]
+    k2 = FakeK()
+    tui.apply_action(k2, off, ["argocd/envoy"], "toggle")
+    assert k2.calls == [("enable", "envoy")]
+
+
 def test_apply_action_unknown_key_ignored():
     apps = [{"namespace": "argocd", "name": "envoy"}]
     k = FakeK()

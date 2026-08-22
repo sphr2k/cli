@@ -63,7 +63,7 @@ def create_argo_selector(client: ArgoClient) -> SelectorConfig[ArgoApplication, 
             ),
             Column(
                 key="autosync",
-                title="AUTOSYNC",
+                title="AUTO",
                 render=lambda item: item.autosync,
                 style=_autosync_style,
             ),

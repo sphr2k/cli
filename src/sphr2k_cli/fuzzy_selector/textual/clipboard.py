@@ -7,6 +7,6 @@ def copy_to_clipboard(text: str) -> bool:
         try:
             subprocess.run(command, input=text, text=True, check=True, timeout=2)
             return True
-        except (FileNotFoundError, subprocess.SubprocessError):
+        except FileNotFoundError, subprocess.SubprocessError:
             continue
     return False

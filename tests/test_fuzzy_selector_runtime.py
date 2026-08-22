@@ -171,15 +171,10 @@ async def test_polling_action_uses_completion_probe_and_hooks() -> None:
     done = Item("app", "application", "done")
     source = QueueSource(((initial,), (running,), (done,)))
     hooks = HookRecorder()
-    runtime = SelectorRuntime(
-        config_for(source, actions=(CompleteAction(),), hooks=hooks)
-    )
+    runtime = SelectorRuntime(config_for(source, actions=(CompleteAction(),), hooks=hooks))
     await runtime.load(RefreshReason.INITIAL)
 
-    updates = [
-        update
-        async for update in runtime.run_action("complete", runtime.state.items)
-    ]
+    updates = [update async for update in runtime.run_action("complete", runtime.state.items)]
 
     assert updates
     assert runtime.state.items == (done,)
@@ -235,9 +230,7 @@ async def test_poll_timeout_is_not_success() -> None:
 
 async def test_missing_item_uses_probe_semantics() -> None:
     item = Item("app", "application", "running")
-    runtime = SelectorRuntime(
-        config_for(QueueSource(((item,), ())), actions=(CompleteAction(),))
-    )
+    runtime = SelectorRuntime(config_for(QueueSource(((item,), ())), actions=(CompleteAction(),)))
     await runtime.load(RefreshReason.INITIAL)
 
     _ = [update async for update in runtime.run_action("complete", (item,))]

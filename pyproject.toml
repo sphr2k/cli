@@ -42,6 +42,8 @@ include = [
     "src/sphr2k_cli/k8s_pods",
     "src/sphr2k_cli/tools/argo.py",
     "src/sphr2k_cli/tools/kpods.py",
+    "src/sphr2k_cli/cli_helpers.py",
+    "src/sphr2k_cli/console.py",
 ]
 
 [build-system]

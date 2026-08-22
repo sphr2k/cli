@@ -67,9 +67,7 @@ class ArgoAction(SelectionAction[ArgoApplication]):
         items: Sequence[ArgoApplication],
         operation: Callable[[ArgoApplication], None],
     ) -> None:
-        await asyncio.gather(
-            *(asyncio.to_thread(operation, item) for item in items)
-        )
+        await asyncio.gather(*(asyncio.to_thread(operation, item) for item in items))
 
 
 class SyncAction(ArgoAction):
@@ -77,6 +75,11 @@ class SyncAction(ArgoAction):
     key = "enter"
     label = "Sync"
     refresh_mode = RefreshMode.POLL
+
+    def confirmation(self, items: Sequence[ArgoApplication]) -> str | None:
+        if len(items) > 1:
+            return f"Sync {len(items)} applications?"
+        return None
 
     async def execute(self, items: Sequence[ArgoApplication]) -> None:
         await self._for_each(items, self.client.sync)
@@ -93,6 +96,11 @@ class ForceSyncAction(ArgoAction):
     key = "ctrl+f"
     label = "Force sync"
     refresh_mode = RefreshMode.POLL
+
+    # Per spec: force sync MUST NOT override confirmation(). The base
+    # SelectionAction.confirmation() returns None, so force sync executes
+    # immediately without a confirmation screen. The operator's explicit
+    # choice to force sync (Ctrl-F / --force) is itself the confirmation.
 
     async def execute(self, items: Sequence[ArgoApplication]) -> None:
         def force_sync(item: ArgoApplication) -> None:

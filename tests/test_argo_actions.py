@@ -62,7 +62,19 @@ async def test_sync_and_force_are_distinct_actions() -> None:
         ("sync", "argocd/envoy", True),
     ]
     assert SyncAction(client).id != ForceSyncAction(client).id
-    assert ForceSyncAction(client).confirmation((item,)) is None
+    # Per spec: force sync MUST NOT override confirmation() -> base returns None.
+    conf = ForceSyncAction(client).confirmation((item,))
+    assert conf is None
+    # Sync still requires confirmation only for >1 targets.
+    assert SyncAction(client).confirmation((item,)) is None
+
+
+def test_sync_action_confirmation_only_for_multiple() -> None:
+    client = FakeClient()
+    single = (app(),)
+    multi = (app("a"), app("b"))
+    assert SyncAction(client).confirmation(single) is None
+    assert SyncAction(client).confirmation(multi) is not None
 
 
 async def test_toggle_autosync_dispatches_per_item_without_kind_switch() -> None:

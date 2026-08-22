@@ -90,9 +90,7 @@ class ArgoClient:
             app,
             {
                 "operation": {
-                    "initiatedBy": {
-                        "username": "argosync-force" if force else "argosync"
-                    },
+                    "initiatedBy": {"username": "argosync-force" if force else "argosync"},
                     "sync": {"prune": True},
                 }
             },
@@ -159,13 +157,9 @@ class ArgoClient:
         ]
         return {
             "application-controller": [
-                name
-                for name in names
-                if name.startswith("argocd-application-controller-")
+                name for name in names if name.startswith("argocd-application-controller-")
             ],
             "applicationset-controller": [
-                name
-                for name in names
-                if name.startswith("argocd-applicationset-controller-")
+                name for name in names if name.startswith("argocd-applicationset-controller-")
             ],
         }

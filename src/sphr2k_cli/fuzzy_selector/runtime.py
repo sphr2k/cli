@@ -171,9 +171,7 @@ class SelectorRuntime[T, K: Hashable]:
         for item in items:
             probe = action.completion_probe(item)
             if probe is None:
-                raise TypeError(
-                    f"polling action {action.id!r} must provide a completion probe"
-                )
+                raise TypeError(f"polling action {action.id!r} must provide a completion probe")
             probes[self.config.key(item)] = probe
         return probes
 
@@ -197,9 +195,7 @@ class SelectorRuntime[T, K: Hashable]:
 
         self.state.busy = False
         self.state.status = (
-            "poll timed out"
-            if self.state.timed_out
-            else f"✓ {action.label}: complete"
+            "poll timed out" if self.state.timed_out else f"✓ {action.label}: complete"
         )
         yield RuntimeUpdate.COMPLETED
 
@@ -217,9 +213,7 @@ class SelectorRuntime[T, K: Hashable]:
             before = len(self.state.pending)
             await self.load(RefreshReason.POLL)
             completed = {
-                key
-                for key in self.state.pending
-                if probes[key].complete(self.item_by_key(key))
+                key for key in self.state.pending if probes[key].complete(self.item_by_key(key))
             }
             self.state.pending.difference_update(completed)
             self.state.done.update(completed)

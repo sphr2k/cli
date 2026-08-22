@@ -27,9 +27,7 @@ def parse_application(item: JsonObject) -> ArgoApplication:
     sync_policy = _object(spec.get("syncPolicy"))
     automated_value = sync_policy.get("automated")
     automated = _object(automated_value)
-    autosync_enabled = bool(
-        automated_value is not None and automated.get("enabled") is not False
-    )
+    autosync_enabled = bool(automated_value is not None and automated.get("enabled") is not False)
 
     health = _object(status.get("health"))
     sync = _object(status.get("sync"))
@@ -61,16 +59,12 @@ def parse_application(item: JsonObject) -> ArgoApplication:
         operation_started_at=_string(operation_state.get("startedAt")),
         operation_finished_at=_string(operation_state.get("finishedAt")),
         resource_version=_string(metadata.get("resourceVersion")),
-        observed_at=_string(status.get("observedAt"))
-        or _string(status.get("reconciledAt")),
+        observed_at=_string(status.get("observedAt")) or _string(status.get("reconciledAt")),
     )
 
 
 def parse_application_list(document: JsonObject) -> list[ArgoApplication]:
-    return [
-        parse_application(_object(item))
-        for item in _sequence(document.get("items"))
-    ]
+    return [parse_application(_object(item)) for item in _sequence(document.get("items"))]
 
 
 def _operation_status(operation: str | None, sync: str, health: str) -> str:

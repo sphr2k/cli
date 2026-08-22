@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import subprocess
 from collections.abc import Sequence
 
 from sphr2k_cli.fuzzy_selector import CompletionProbe, RefreshMode, SelectionAction
@@ -80,4 +79,4 @@ class DescribeAction(SelectionAction[Pod]):
 
     async def execute(self, items: Sequence[Pod]) -> None:
         pod = items[0]
-        subprocess.run(["kubectl", "describe", "pod", "-n", pod.namespace, pod.name])
+        await asyncio.to_thread(self.client.describe_pod, pod)

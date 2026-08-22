@@ -69,9 +69,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         # Configured selector keys must win over focused-widget bindings such as
         # DataTable's Tab handling. Textual's public dynamic bind API currently
         # doesn't expose priority, while its binding map does.
-        self._bindings.bind(
-            _textual_key_name(key), action, description, priority=True
-        )
+        self._bindings.bind(_textual_key_name(key), action, description, priority=True)
 
     async def on_mount(self) -> None:
         self.title = self.config.title
@@ -238,9 +236,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
             return
         payload = "\n".join(self.config.copy_text(item) for item in items)
         message = (
-            f"copied {len(items)} item(s)"
-            if self._copy_to_clipboard(payload)
-            else "copy failed"
+            f"copied {len(items)} item(s)" if self._copy_to_clipboard(payload) else "copy failed"
         )
         self._status(message)
 
@@ -350,11 +346,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         self._paint_status()
 
     def _paint_status(self) -> None:
-        glyph = (
-            self.config.spinner[self._spin_index]
-            if self.runtime.state.busy
-            else " "
-        )
+        glyph = self.config.spinner[self._spin_index] if self.runtime.state.busy else " "
         self.query_one("#status", Static).update(f"{glyph} {self.runtime.state.status}")
 
     def _status(self, message: str) -> None:

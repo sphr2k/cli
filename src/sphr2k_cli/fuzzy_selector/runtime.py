@@ -39,6 +39,8 @@ class SelectorRuntime[T, K: Hashable]:
         self.state = SelectorState[T, K]()
         self._actions = {action.id: action for action in config.actions}
         self._columns = {column.key: column for column in config.columns}
+        self._load_lock = asyncio.Lock()
+        self._action_lock = asyncio.Lock()
 
     @property
     def actions(self) -> tuple[SelectionAction[T], ...]:
@@ -52,14 +54,15 @@ class SelectorRuntime[T, K: Hashable]:
 
     async def load(self, reason: RefreshReason) -> None:
         hooks = self.config.hooks
-        try:
-            await hooks.before_refresh(RefreshEvent(reason=reason, items=self.state.items))
-            items = tuple(await self.config.source.load())
-            self.state.replace_items(items, self.config.key)
-            await hooks.after_refresh(RefreshEvent(reason=reason, items=items))
-        except Exception as error:
-            await hooks.on_error(error)
-            raise
+        async with self._load_lock:
+            try:
+                await hooks.before_refresh(RefreshEvent(reason=reason, items=self.state.items))
+                items = tuple(await self.config.source.load())
+                self.state.replace_items(items, self.config.key)
+                await hooks.after_refresh(RefreshEvent(reason=reason, items=items))
+            except Exception as error:
+                await hooks.on_error(error)
+                raise
 
     def visible_items(self) -> tuple[T, ...]:
         visible = tuple(
@@ -111,6 +114,17 @@ class SelectorRuntime[T, K: Hashable]:
         action_id: str,
         items: Sequence[T],
     ) -> AsyncIterator[RuntimeUpdate]:
+        if self._action_lock.locked():
+            raise RuntimeError("selector action already in progress")
+        async with self._action_lock:
+            async for update in self._run_action_locked(action_id, items):
+                yield update
+
+    async def _run_action_locked(
+        self,
+        action_id: str,
+        items: Sequence[T],
+    ) -> AsyncIterator[RuntimeUpdate]:
         action = self.action(action_id)
         selected = tuple(items)
         if not selected:
@@ -121,16 +135,21 @@ class SelectorRuntime[T, K: Hashable]:
         self.state.timed_out.clear()
         self.state.busy = True
         self.state.status = f"{action.label}: {len(selected)} item(s)"
-        probes = self._completion_probes(action, selected)
         event = ActionEvent(action_id=action.id, items=selected)
 
         try:
+            probes = self._completion_probes(action, selected)
             await self.config.hooks.before_action(event)
             await action.execute(selected)
             await self.config.hooks.after_action(event)
             yield RuntimeUpdate.ACTION_STARTED
             async for update in self._refresh_after_action(action, probes):
                 yield update
+        except asyncio.CancelledError:
+            self.state.pending.clear()
+            self.state.busy = False
+            self.state.status = f"{action.label} cancelled"
+            raise
         except Exception as error:
             await self.config.hooks.on_error(error)
             self.state.pending.clear()

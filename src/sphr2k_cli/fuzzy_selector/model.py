@@ -151,7 +151,7 @@ class SelectorConfig[T, K: Hashable]:
     columns: tuple[Column[T], ...]
     actions: tuple[SelectionAction[T], ...] = ()
     subtitle: str = ""
-    hooks: SelectorHooks[T] = field(default_factory=SelectorHooks)
+    hooks: SelectorHooks[T] = field(default_factory=lambda: SelectorHooks[T]())
     polling: PollingConfig = field(default_factory=PollingConfig)
     bindings: SelectorBindings = field(default_factory=SelectorBindings)
     accept: AcceptBinding | None = None
@@ -180,17 +180,23 @@ class SelectorConfig[T, K: Hashable]:
         if len(action_keys) != len(set(action_keys)):
             raise ValueError("action bindings must be unique")
 
+        framework_keys = self._framework_key_sequence()
+        if len(framework_keys) != len(set(framework_keys)):
+            raise ValueError("framework bindings must be unique")
+
         if set(action_keys) & self._framework_keys():
             raise ValueError("action binding conflicts with a framework binding")
 
-    def _framework_keys(self) -> set[str]:
+    def _framework_key_sequence(self) -> tuple[str, ...]:
         bindings = self.bindings
-        keys = set(bindings.quit)
-        keys.update((bindings.help, bindings.backspace, bindings.clear_filter))
+        keys = (*bindings.quit, bindings.help, bindings.backspace, bindings.clear_filter)
         if self.multi_select:
-            keys.add(bindings.toggle_mark)
+            keys = (*keys, bindings.toggle_mark)
         if bindings.copy is not None:
-            keys.add(bindings.copy)
+            keys = (*keys, bindings.copy)
         if self.accept is not None:
-            keys.add(self.accept.key)
+            keys = (*keys, self.accept.key)
         return keys
+
+    def _framework_keys(self) -> set[str]:
+        return set(self._framework_key_sequence())

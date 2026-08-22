@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Callable, Hashable
 
 from rich.text import Text
@@ -14,6 +15,25 @@ from ..model import Column, RefreshReason, SelectorConfig
 from ..runtime import SelectorRuntime
 from .clipboard import copy_to_clipboard
 from .screens import ConfirmScreen, HelpScreen
+
+_TEXTUAL_KEY_REPLACEMENTS = {
+    "solidus": "slash",
+    "reverse_solidus": "backslash",
+    "commercial_at": "at",
+    "hyphen_minus": "minus",
+    "plus_sign": "plus",
+    "low_line": "underscore",
+}
+
+
+def _textual_key_name(key: str) -> str:
+    if len(key) != 1 or key.isalnum():
+        return key
+    try:
+        name = unicodedata.name(key).lower().replace("-", "_").replace(" ", "_")
+    except ValueError:
+        return key
+    return _TEXTUAL_KEY_REPLACEMENTS.get(name, name)
 
 
 class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
@@ -32,7 +52,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         super().__init__()
         self.config = config
         self.runtime = SelectorRuntime(config)
-        self._clipboard = clipboard or copy_to_clipboard
+        self._copy_to_clipboard = clipboard or copy_to_clipboard
         self._spin_index = 0
         self._spin_timer: Timer | None = None
         self._idle_timer: Timer | None = None
@@ -41,9 +61,17 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
     def compose(self) -> ComposeResult:
         yield Header()
         yield Static("type to filter…", id="filter")
-        yield Container(DataTable(cursor_type="row"))
+        yield Container(DataTable[Text](cursor_type="row"))
         yield Static("", id="status")
         yield Footer()
+
+    def _bind(self, key: str, action: str, description: str) -> None:
+        # Configured selector keys must win over focused-widget bindings such as
+        # DataTable's Tab handling. Textual's public dynamic bind API currently
+        # doesn't expose priority, while its binding map does.
+        self._bindings.bind(
+            _textual_key_name(key), action, description, priority=True
+        )
 
     async def on_mount(self) -> None:
         self.title = self.config.title
@@ -59,22 +87,26 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
             self.runtime.state.status = ""
             self._stop_spinner()
         self._render()
-        self.query_one(DataTable).focus()
+        self.query_one(DataTable[Text]).focus()
         self._install_idle_refresh()
 
     def _install_bindings(self) -> None:
         bindings = self.config.bindings
         if self.config.multi_select:
-            self.bind(bindings.toggle_mark, "toggle_mark", "Mark row")
+            self._bind(bindings.toggle_mark, "toggle_mark", "Mark row")
         if bindings.copy is not None:
-            self.bind(bindings.copy, "copy_selected", "Copy")
-        self.bind(bindings.help, "show_help", "Help")
+            self._bind(bindings.copy, "copy_selected", "Copy")
+        self._bind(bindings.help, "show_help", "Help")
         for key in bindings.quit:
-            self.bind(key, "quit_selector", "Quit")
+            self._bind(key, "quit_selector", "Quit")
         if self.config.accept is not None:
-            self.bind(self.config.accept.key, "accept", self.config.accept.label)
+            self._bind(
+                self.config.accept.key,
+                "accept",
+                self.config.accept.label,
+            )
         for action in self.runtime.actions:
-            self.bind(
+            self._bind(
                 action.key,
                 f"run_registered({action.id!r})",
                 action.label,
@@ -131,7 +163,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         self._render()
 
     def _render(self) -> None:
-        table = self.query_one(DataTable)
+        table = self.query_one(DataTable[Text])
         table.clear(columns=False)
         if not table.columns:
             table.add_column("", key="__activity", width=1)
@@ -151,7 +183,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         )
         self._paint_status()
 
-    def _add_row(self, table: DataTable, index: int, item: T) -> None:
+    def _add_row(self, table: DataTable[Text], index: int, item: T) -> None:
         key = self.config.key(item)
         row_id = f"row:{index}"
         self._row_id_by_key[key] = row_id
@@ -175,11 +207,11 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
     @staticmethod
     def _column_cell(column: Column[T], item: T) -> Text:
         cell = column.cell(item)
-        return Text(cell.value, style=cell.style)
+        return Text(cell.value, style=cell.style or "")
 
     def _cursor_key(self) -> K | None:
         visible = self.runtime.visible_items()
-        index = self.query_one(DataTable).cursor_row
+        index = self.query_one(DataTable[Text]).cursor_row
         if not 0 <= index < len(visible):
             return None
         return self.config.key(visible[index])
@@ -191,7 +223,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         key = self._cursor_key()
         if key is None:
             return
-        table = self.query_one(DataTable)
+        table = self.query_one(DataTable[Text])
         current_row = table.cursor_row
         self.runtime.state.toggle_mark(key)
         self._render()
@@ -206,7 +238,9 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
             return
         payload = "\n".join(self.config.copy_text(item) for item in items)
         message = (
-            f"copied {len(items)} item(s)" if self._clipboard(payload) else "copy failed"
+            f"copied {len(items)} item(s)"
+            if self._copy_to_clipboard(payload)
+            else "copy failed"
         )
         self._status(message)
 
@@ -247,6 +281,9 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         self.exit(items)
 
     def action_run_registered(self, action_id: str) -> None:
+        if self.runtime.state.busy:
+            self._status("another selector operation is already in progress")
+            return
         items = self._selected_items()
         if not items:
             self._status("nothing selected")
@@ -254,7 +291,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         action = self.runtime.action(action_id)
         confirmation = action.confirmation(items)
         if confirmation is None:
-            self.run_worker(self._run_action(action_id, items), exclusive=True)
+            self.run_worker(self._run_action(action_id, items), group="selector-action")
             return
         self.push_screen(
             ConfirmScreen(confirmation),
@@ -268,7 +305,10 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         items: tuple[T, ...],
     ) -> None:
         if confirmed:
-            self.run_worker(self._run_action(action_id, items), exclusive=True)
+            if self.runtime.state.busy:
+                self._status("another selector operation is already in progress")
+                return
+            self.run_worker(self._run_action(action_id, items), group="selector-action")
 
     async def _run_action(self, action_id: str, items: tuple[T, ...]) -> None:
         self._start_spinner()
@@ -298,7 +338,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
 
     def _spin_tick(self) -> None:
         self._spin_index = (self._spin_index + 1) % len(self.config.spinner)
-        table = self.query_one(DataTable)
+        table = self.query_one(DataTable[Text])
         for key in self.runtime.state.pending:
             row_id = self._row_id_by_key.get(key)
             if row_id is not None:

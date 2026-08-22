@@ -4,7 +4,6 @@ from sphr2k_cli.argo.client import ArgoClient
 from sphr2k_cli.argo.model import ArgoApplication
 from sphr2k_cli.argo.parser import parse_application
 
-
 RAW_APPLICATION = {
     "metadata": {
         "namespace": "argocd",

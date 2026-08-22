@@ -5,7 +5,6 @@ from typing import cast
 
 from .model import ArgoApplication
 
-
 type JsonObject = Mapping[str, object]
 
 
@@ -40,7 +39,7 @@ def parse_application(item: JsonObject) -> ArgoApplication:
     health_status = _string(health.get("status"), "Unknown")
 
     history = _sequence(status.get("history"))
-    first_history = _object(history[0]) if history else {}
+    first_history: JsonObject = _object(history[0]) if history else {}
     history_revision = _string(first_history.get("revision"))
     comment = f"render: {history_revision[:8]}" if history_revision else ""
 

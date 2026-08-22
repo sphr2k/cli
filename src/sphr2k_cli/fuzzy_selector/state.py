@@ -8,12 +8,12 @@ from dataclasses import dataclass, field
 class SelectorState[T, K: Hashable]:
     items: tuple[T, ...] = ()
     query: str = ""
-    marked: set[K] = field(default_factory=set)
+    marked: set[K] = field(default_factory=lambda: set[K]())
     sort_column: str | None = None
     sort_reverse: bool = False
-    pending: set[K] = field(default_factory=set)
-    done: set[K] = field(default_factory=set)
-    timed_out: set[K] = field(default_factory=set)
+    pending: set[K] = field(default_factory=lambda: set[K]())
+    done: set[K] = field(default_factory=lambda: set[K]())
+    timed_out: set[K] = field(default_factory=lambda: set[K]())
     busy: bool = False
     status: str = ""
 

@@ -1,9 +1,11 @@
-# pyright: reportAny=false, reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false
+# pyright: reportUnknownArgumentType=false, reportUnknownLambdaType=false, reportUnknownMemberType=false, reportUnknownVariableType=false
 from __future__ import annotations
 
+import contextlib
 import datetime
 import os
 from collections.abc import Callable
+from typing import cast
 
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
@@ -11,7 +13,7 @@ from kubernetes.client.exceptions import ApiException
 from sphr2k_cli.console import die
 
 from .model import ArgoApplication
-from .parser import parse_application_list
+from .parser import JsonObject, parse_application_list
 
 GROUP = "argoproj.io"
 VERSION = "v1alpha1"
@@ -59,7 +61,7 @@ class ArgoClient:
                     PLURAL,
                 )
             )
-        return parse_application_list(raw)
+        return parse_application_list(cast(JsonObject, raw))
 
     def _patch(self, app: ArgoApplication, body: object) -> None:
         self._with_auth_retry(
@@ -81,10 +83,8 @@ class ArgoClient:
 
     def sync(self, app: ArgoApplication, *, force: bool = False) -> None:
         if force:
-            try:
+            with contextlib.suppress(ApiException):
                 self._patch(app, [{"op": "remove", "path": "/operation"}])
-            except ApiException:
-                pass
         self.annotate_refresh(app)
         self._patch(
             app,
@@ -148,7 +148,10 @@ class ArgoClient:
         )
 
     def reconciler_pod_names(self) -> dict[str, list[str]]:
-        pod_list = self._with_auth_retry(lambda: self.core.list_namespaced_pod("argocd"))
+        pod_list = cast(
+            client.V1PodList,
+            self._with_auth_retry(lambda: self.core.list_namespaced_pod("argocd")),
+        )
         names = [
             pod.metadata.name
             for pod in (pod_list.items or [])

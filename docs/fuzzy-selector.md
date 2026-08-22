@@ -41,7 +41,7 @@ The composition root for one selector. It contains the source, stable key functi
 
 `K` is constrained to `Hashable`. Identity is never reconstructed from rendered table cells.
 
-Configuration rejects duplicate column keys, duplicate action IDs, duplicate action key bindings, and collisions between action bindings and framework bindings.
+Configuration rejects duplicate column keys, duplicate action IDs, duplicate action key bindings, collisions between action bindings and framework bindings, and collisions among framework bindings themselves (accept, mark, copy, help, quit, backspace, and clear-filter as applicable).
 
 ### `ItemSource[T]`
 
@@ -113,6 +113,8 @@ Lifecycle hooks exist only at architectural boundaries:
 
 `SelectorRuntime[T, K]` owns filtering, sorting, selection resolution, refresh orchestration, action execution, and polling. These behaviors are unit-testable without a terminal UI.
 
+The runtime is also the concurrency authority. Source loads are serialized, only one action may be active at a time, polling reloads use the same source-load lock as idle/user refreshes, and cancellation clears pending/busy state before propagating. The Textual layer reflects this state rather than coordinating backend concurrency itself.
+
 ## Textual frontend
 
 `FuzzySelectorApp[T, K]` is a generic view/controller over `SelectorRuntime`.
@@ -142,7 +144,7 @@ action
   └─ POLL → build probes → reload source → evaluate probes → emit PollEvent → repeat
 ```
 
-Domain completion semantics live exclusively inside probes. Optional idle refresh uses the same `ItemSource.load()` and refresh hooks with `RefreshReason.IDLE`.
+Domain completion semantics live exclusively inside probes. Optional idle refresh uses the same `ItemSource.load()` and refresh hooks with `RefreshReason.IDLE`. A timeout moves still-pending keys to `timed_out` rather than `done`; disappearance is intentionally passed to the consumer probe as `None`, so each domain defines whether a missing item means completion.
 
 ## Argo adapter
 
@@ -161,6 +163,10 @@ sphr2k_cli/argo/
 Raw Kubernetes response dictionaries stop at the parser/client boundary. Everything above it uses `ArgoApplication`.
 
 Argo-specific completion rules live in `SyncCompletionProbe` and `RefreshCompletionProbe`; the generic runtime is unaware of Argo operation phases or resource versions.
+
+## Genericity proof
+
+Tests include a second typed consumer built around a frozen `Process(pid, name, cpu)` dataclass with three columns, stable integer keys, multi-selection, and its own `SelectionAction[Process]`. It uses only the public selector contracts and runtime; no Argo/Kubernetes types or special subclassing are involved.
 
 ## Non-negotiable rules
 

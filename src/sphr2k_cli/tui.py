@@ -69,7 +69,6 @@ def run_tui(k: K8s) -> None:
             Binding("enter", "act('sync')", "Sync", priority=True),
             Binding("ctrl+f", "act('force')", "Force sync", priority=True),
             Binding("ctrl+a", "act('toggle')", "Toggle autosync", priority=True),
-            Binding("ctrl+e", "act('enable')", "Enable sync", priority=True),
             Binding("tab", "toggle_mark", "Mark row", priority=True),
             Binding("ctrl+r", "refresh", "Refresh", priority=True),
             Binding("q", "quit", "Quit", priority=True),

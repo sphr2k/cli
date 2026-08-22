@@ -2,9 +2,15 @@ from __future__ import annotations
 
 import os
 
-from sphr2k_cli.fuzzy_selector import Column, FuzzySelectorApp, PollingConfig, SelectorConfig
+from sphr2k_cli.fuzzy_selector import (
+    AcceptBinding,
+    Column,
+    FuzzySelectorApp,
+    PollingConfig,
+    SelectorConfig,
+)
 
-from .actions import DeleteAction, DescribeAction, LogsAction, ShellAction
+from .actions import DeleteAction, DescribeAction, LogsAction
 from .client import K8sPodsClient
 from .model import Pod
 from .source import PodsSource
@@ -57,14 +63,25 @@ def create_pods_selector(
             ),
         ),
         actions=(
-            ShellAction(client),
             LogsAction(client),
             DescribeAction(client),
             DeleteAction(client),
         ),
+        accept=AcceptBinding(key="enter", label="Shell"),
+        multi_select=False,
         polling=PollingConfig(interval_seconds=1.0, timeout_seconds=30.0),
     )
 
 
 def run_pods_tui(client: K8sPodsClient, namespace: str | None = None) -> None:
-    FuzzySelectorApp(create_pods_selector(client, namespace)).run()
+    result = FuzzySelectorApp(create_pods_selector(client, namespace)).run()
+    if result:
+        pod = result[0]
+        # handle container selection for multi-container pods
+        container: str | None = pod.containers[0] if pod.containers else None
+        if len(pod.containers) > 1:
+            # for now pick first; could use second selector if needed
+            # to keep it simple and match original kpodshell's fzf for containers,
+            # we default to first - the shell probe will try bash/sh
+            pass
+        client.exec_shell(pod, container)

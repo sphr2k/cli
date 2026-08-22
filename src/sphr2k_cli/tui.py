@@ -158,6 +158,7 @@ def run_tui(k: K8s) -> None:
             self.apps = self.kube.list_applications()
             self.marked.clear()
             self._render()
+            self._status("refreshed")
 
         def action_act(self, kind: str) -> None:
             keys = self._selected_keys()

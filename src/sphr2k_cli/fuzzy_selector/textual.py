@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Callable, Hashable, Sequence
-from typing import cast
 
 from rich.text import Text
 from textual.app import App, ComposeResult
@@ -52,7 +51,7 @@ class HelpScreen(ModalScreen[None]):
         yield Static("\n".join(self.lines), id="help")
 
 
-class FuzzySelectorApp[T, K: Hashable](App):
+class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
     CSS = """
     #filter { dock: top; padding: 0 1; background: $boost; }
     DataTable { height: 1fr; }
@@ -95,25 +94,23 @@ class FuzzySelectorApp[T, K: Hashable](App):
     def _install_bindings(self) -> None:
         bindings = self.config.bindings
         if self.config.multi_select:
-            self.bind(bindings.toggle_mark, "toggle_mark", "Mark row", priority=True)
+            self.bind(bindings.toggle_mark, "toggle_mark", "Mark row")
         if bindings.copy is not None:
-            self.bind(bindings.copy, "copy_selected", "Copy", priority=True)
-        self.bind(bindings.help, "show_help", "Help", priority=True)
+            self.bind(bindings.copy, "copy_selected", "Copy")
+        self.bind(bindings.help, "show_help", "Help")
         for key in bindings.quit:
-            self.bind(key, "quit_selector", "Quit", priority=True)
+            self.bind(key, "quit_selector", "Quit")
         if self.config.accept is not None:
             self.bind(
                 self.config.accept.key,
                 "accept",
                 self.config.accept.label,
-                priority=True,
             )
         for action in self.runtime.actions:
             self.bind(
                 action.key,
                 f"run_registered({action.id!r})",
                 action.label,
-                priority=True,
             )
 
     def _install_idle_refresh(self) -> None:
@@ -273,7 +270,7 @@ class FuzzySelectorApp[T, K: Hashable](App):
         return tuple(lines)
 
     def action_quit_selector(self) -> None:
-        self.exit(None)
+        self.exit()
 
     def action_accept(self) -> None:
         items = self._selected_items()
@@ -409,8 +406,7 @@ def select_many[T, K: Hashable](
         multi_select=True,
         bindings=SelectorBindings(copy=None),
     )
-    result = FuzzySelectorApp(config).run()
-    return cast(tuple[T, ...], result or ())
+    return FuzzySelectorApp(config).run() or ()
 
 
 def select_one[T, K: Hashable](
@@ -434,6 +430,5 @@ def select_one[T, K: Hashable](
         multi_select=False,
         bindings=SelectorBindings(copy=None),
     )
-    result = FuzzySelectorApp(config).run()
-    selected = cast(tuple[T, ...] | None, result)
+    selected = FuzzySelectorApp(config).run()
     return selected[0] if selected else None

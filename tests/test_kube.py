@@ -48,6 +48,15 @@ def test_disable_autosync_patch_body(monkeypatch):
     assert "ops.homelab.sphr2k.io/autosync-suspended-until" in captured["body"]["metadata"]["annotations"]
 
 
+def test_enable_autosync_patch_body(monkeypatch):
+    captured = {}
+    _fake_k8s(monkeypatch, patch_capture=captured)
+    k = kube.K8s()
+    k.enable_autosync({"namespace": "argocd", "name": "envoy"})
+    assert captured["body"]["spec"]["syncPolicy"]["automated"]["enabled"] is True
+    assert captured["body"]["metadata"]["annotations"]["ops.homelab.sphr2k.io/autosync-suspended-until"] is None
+
+
 def test_reconciler_pod_names(monkeypatch):
     pods = {
         "items": [

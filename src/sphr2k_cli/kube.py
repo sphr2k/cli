@@ -90,6 +90,16 @@ class K8s:
             }},
         })
 
+    def enable_autosync(self, app: dict) -> None:
+        self._patch(app, {
+            "spec": {"syncPolicy": {"automated": {"enabled": True}}},
+            "metadata": {"annotations": {
+                "ops.homelab.sphr2k.io/autosync-suspended-until": None,
+                "ops.homelab.sphr2k.io/autosync-suspended-by": None,
+                "ops.homelab.sphr2k.io/autosync-suspended-reason": None,
+            }},
+        })
+
     def scale_reconcilers(self, replicas: int) -> None:
         body = {"spec": {"replicas": replicas}}
         self.apps.patch_namespaced_deployment("argocd-applicationset-controller", "argocd", body)

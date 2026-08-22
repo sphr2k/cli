@@ -48,6 +48,15 @@ def disable_sync(workload: str = "") -> None:
 
 
 @app.command
+def enable_sync(workload: str = "") -> None:
+    """Enable automated sync for matched applications."""
+    k = K8s()
+    for a in _resolve(k, workload):
+        console.print(f"Enabling autosync for {a['namespace']}/{a['name']} ...")
+        k.enable_autosync(a)
+
+
+@app.command
 def scale(action: str) -> None:
     """Scale Argo CD reconcilers: up | down | status."""
     k = K8s()

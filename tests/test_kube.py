@@ -1,4 +1,4 @@
-import sphr2k_cli.kube as kube
+from sphr2k_cli import kube
 
 APP_FIXTURE = {
     "items": [
@@ -46,3 +46,20 @@ def test_disable_autosync_patch_body(monkeypatch):
     k.disable_autosync({"namespace": "argocd", "name": "envoy"})
     assert captured["body"]["spec"]["syncPolicy"]["automated"]["enabled"] is False
     assert "ops.homelab.sphr2k.io/autosync-suspended-until" in captured["body"]["metadata"]["annotations"]
+
+
+def test_reconciler_pod_names(monkeypatch):
+    pods = {
+        "items": [
+            {"metadata": {"name": "argocd-application-controller-0"}},
+            {"metadata": {"name": "argocd-applicationset-controller-abcde-12345"}},
+            {"metadata": {"name": "argocd-server-xyz"}},
+        ]
+    }
+    fake = type("F", (), {"list_namespaced_pod": lambda *a, **k: pods})()
+    monkeypatch.setattr(kube.client, "CoreV1Api", lambda: fake)
+    monkeypatch.setattr(kube, "config", type("C", (), {"load_kube_config": lambda *a, **k: None})())
+    k = kube.K8s()
+    out = k.reconciler_pod_names()
+    assert out["application-controller"] == ["argocd-application-controller-0"]
+    assert out["applicationset-controller"] == ["argocd-applicationset-controller-abcde-12345"]

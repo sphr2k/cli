@@ -52,9 +52,13 @@ def scale(action: str) -> None:
     """Scale Argo CD reconcilers: up | down | status."""
     k = K8s()
     if action == "status":
-        dep, sts = k.reconciler_status()
-        console.print(f"applicationset-controller: {dep.spec.replicas}")
-        console.print(f"application-controller: {sts.spec.replicas}")
+        pods = k.reconciler_pod_names()
+        console.print("[bold]application-controller[/bold] (sts)")
+        for p in pods["application-controller"]:
+            console.print(f"  {p}")
+        console.print("[bold]applicationset-controller[/bold] (deploy)")
+        for p in pods["applicationset-controller"]:
+            console.print(f"  {p}")
         return
     if action not in ("up", "down"):
         die("action must be up | down | status")

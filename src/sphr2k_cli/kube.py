@@ -20,6 +20,7 @@ class K8s:
             die(f"failed to load kubeconfig: {e}")
         self.custom = client.CustomObjectsApi()
         self.apps = client.AppsV1Api()
+        self.core = client.CoreV1Api()
 
     def list_applications(self, namespace: str | None = None) -> list[dict]:
         if namespace:
@@ -98,3 +99,15 @@ class K8s:
         dep = self.apps.read_namespaced_deployment("argocd-applicationset-controller", "argocd")
         sts = self.apps.read_namespaced_stateful_set("argocd-application-controller", "argocd")
         return dep, sts
+
+    def reconciler_pod_names(self) -> dict[str, list[str]]:
+        pods = self.core.list_namespaced_pod("argocd")
+        names = [p["metadata"]["name"] for p in pods.get("items", [])]
+        return {
+            "application-controller": [
+                n for n in names if n.startswith("argocd-application-controller-")
+            ],
+            "applicationset-controller": [
+                n for n in names if n.startswith("argocd-applicationset-controller-")
+            ],
+        }

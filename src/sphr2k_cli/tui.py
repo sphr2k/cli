@@ -71,6 +71,7 @@ def run_tui(k: K8s) -> None:
             Binding("tab", "toggle_mark", "Mark row", priority=True),
             Binding("r", "refresh", "Refresh", priority=True),
             Binding("q", "quit", "Quit", priority=True),
+            Binding("ctrl+c", "quit", "Quit", priority=True),
         ]
 
         def __init__(self, apps: list[dict], kube: K8s) -> None:

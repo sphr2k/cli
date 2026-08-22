@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from textual.events import Key
+
 from sphr2k_cli.kube import K8s
 
 
@@ -46,7 +48,7 @@ def run_tui(k: K8s) -> None:
     from textual.app import App, ComposeResult
     from textual.binding import Binding
     from textual.containers import Container
-    from textual.widgets import DataTable, Footer, Header, Input, Static
+    from textual.widgets import DataTable, Footer, Header, Static
 
     MARK = "✓"
     LABELS = {
@@ -59,7 +61,7 @@ def run_tui(k: K8s) -> None:
 
     class ArgoTui(App):
         CSS = """
-        #filter { dock: top; }
+        #filter { dock: top; padding: 0 1; background: $boost; }
         DataTable { height: 1fr; }
         #status { dock: bottom; padding: 0 1; background: $panel; }
         """
@@ -83,7 +85,7 @@ def run_tui(k: K8s) -> None:
 
         def compose(self) -> ComposeResult:
             yield Header()
-            yield Input(placeholder="fuzzy filter… (namespace/name)", id="filter")
+            yield Static("type to filter…", id="filter")
             yield Container(DataTable(cursor_type="row"))
             yield Static("", id="status")
             yield Footer()
@@ -91,12 +93,18 @@ def run_tui(k: K8s) -> None:
         def on_mount(self) -> None:
             self.title = "argo"
             self._render()
+            self.query_one(DataTable).focus()
 
-        def on_input_changed(self, event: Input.Changed) -> None:
-            if event.input.id != "filter":
-                return
-            self.query = event.value
-            self._render()
+        def on_key(self, event: Key) -> None:
+            if event.key == "backspace":
+                self.query = self.query[:-1]
+                self._render()
+            elif event.key == "escape":
+                self.query = ""
+                self._render()
+            elif len(event.key) == 1 and event.key.isprintable():
+                self.query += event.key
+                self._render()
 
         def _visible_apps(self) -> list[dict]:
             return [a for a in self.apps if _fuzzy(f"{a['namespace']}/{a['name']}", self.query)]
@@ -120,11 +128,15 @@ def run_tui(k: K8s) -> None:
                     app["revision"],
                     key=key,
                 )
+            prompt = self.query if self.query else "type to filter…"
+            self.query_one("#filter", Static).update(f"filter: {prompt}")
 
         def _selected_keys(self) -> list[str]:
             if self.marked:
                 return list(self.marked)
             table = self.query_one(DataTable)
+            if table.row_count == 0:
+                return []
             row = table.get_row_at(table.cursor_row)
             return [f"{row[1]}/{row[2]}"]
 

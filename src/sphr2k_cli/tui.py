@@ -35,53 +35,82 @@ def apply_action(k: K8s, apps: list[dict], keys: Iterable[str], kind: str) -> li
     return acted
 
 
+def _fuzzy(target: str, query: str) -> bool:
+    if not query:
+        return True
+    it = iter(target.lower())
+    return all(c in it for c in query.lower())
+
+
 def run_tui(k: K8s) -> None:
     from textual.app import App, ComposeResult
     from textual.binding import Binding
     from textual.containers import Container
-    from textual.widgets import DataTable, Footer, Header
+    from textual.widgets import DataTable, Footer, Header, Input, Static
 
     MARK = "✓"
+    LABELS = {
+        "sync": "synced",
+        "force": "force-synced",
+        "disable": "autosync disabled",
+        "enable": "autosync enabled",
+        "toggle": "autosync toggled",
+    }
 
     class ArgoTui(App):
         CSS = """
+        #filter { dock: top; }
         DataTable { height: 1fr; }
+        #status { dock: bottom; padding: 0 1; background: $panel; }
         """
         BINDINGS = [  # noqa: RUF012
-            Binding("enter", "act('sync')", "Sync"),
-            Binding("ctrl+f", "act('force')", "Force sync"),
-            Binding("ctrl+a", "act('toggle')", "Toggle autosync"),
-            Binding("ctrl+e", "act('enable')", "Enable sync"),
-            Binding("tab", "toggle_mark", "Mark row", show=True),
-            Binding("r", "refresh", "Refresh"),
-            Binding("q", "quit", "Quit"),
+            Binding("enter", "act('sync')", "Sync", priority=True),
+            Binding("ctrl+f", "act('force')", "Force sync", priority=True),
+            Binding("ctrl+a", "act('toggle')", "Toggle autosync", priority=True),
+            Binding("ctrl+e", "act('enable')", "Enable sync", priority=True),
+            Binding("tab", "toggle_mark", "Mark row", priority=True),
+            Binding("r", "refresh", "Refresh", priority=True),
+            Binding("q", "quit", "Quit", priority=True),
         ]
 
         def __init__(self, apps: list[dict], kube: K8s) -> None:
             super().__init__()
             self.apps = apps
             self.kube = kube
+            self.query = ""
             self.marked: set[str] = set()
 
         def compose(self) -> ComposeResult:
             yield Header()
+            yield Input(placeholder="fuzzy filter… (namespace/name)", id="filter")
             yield Container(DataTable(cursor_type="row"))
+            yield Static("", id="status")
             yield Footer()
 
         def on_mount(self) -> None:
             self.title = "argo"
-            self._fill()
+            self._render()
 
-        def _fill(self) -> None:
+        def on_input_changed(self, event: Input.Changed) -> None:
+            if event.input.id != "filter":
+                return
+            self.query = event.value
+            self._render()
+
+        def _visible_apps(self) -> list[dict]:
+            return [a for a in self.apps if _fuzzy(f"{a['namespace']}/{a['name']}", self.query)]
+
+        def _render(self) -> None:
             table = self.query_one(DataTable)
             table.clear(columns=False)
             if not table.columns:
                 table.add_column(" ", key="MARK")
                 table.add_columns("NAMESPACE", "NAME", "HEALTH", "SYNC", "AUTOSYNC", "REVISION")
-            for app in self.apps:
+            for app in self._visible_apps():
                 key = f"{app['namespace']}/{app['name']}"
+                mark = MARK if key in self.marked else " "
                 table.add_row(
-                    " ",
+                    mark,
                     app["namespace"],
                     app["name"],
                     app["health"],
@@ -112,12 +141,18 @@ def run_tui(k: K8s) -> None:
         def action_refresh(self) -> None:
             self.apps = self.kube.list_applications()
             self.marked.clear()
-            self._fill()
+            self._render()
 
         def action_act(self, kind: str) -> None:
             keys = self._selected_keys()
-            apply_action(self.kube, self.apps, keys, kind)
+            acted = apply_action(self.kube, self.apps, keys, kind)
+            label = LABELS.get(kind, kind)
+            self._status(f"{label}: {len(acted)} app(s)")
             self.action_refresh()
+
+        def _status(self, msg: str) -> None:
+            self.query_one("#status", Static).update(msg)
+            self.set_timer(2.5, lambda: self.query_one("#status", Static).update(""))
 
     apps = k.list_applications()
     ArgoTui(apps, k).run()

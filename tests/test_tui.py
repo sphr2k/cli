@@ -34,6 +34,14 @@ def test_apply_action_disable_enable():
     assert k.calls == [("disable", "envoy"), ("enable", "envoy")]
 
 
+def test_fuzzy_match():
+    assert tui._fuzzy("argocd/envoy", "")
+    assert tui._fuzzy("argocd/envoy", "env")
+    assert tui._fuzzy("argocd/envoy", "aeoy")  # subsequence
+    assert not tui._fuzzy("argocd/envoy", "zzz")
+    assert not tui._fuzzy("argocd/envoy", "xyz")
+
+
 def test_apply_action_toggle():
     on = [{"namespace": "argocd", "name": "envoy", "autosync": "on"}]
     off = [{"namespace": "argocd", "name": "envoy", "autosync": "off"}]

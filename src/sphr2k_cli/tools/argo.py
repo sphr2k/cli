@@ -1,10 +1,24 @@
+import sys
+
 from cyclopts import App
 
 from sphr2k_cli.console import console, die
 from sphr2k_cli.fzf import select_multi
 from sphr2k_cli.kube import K8s
+from sphr2k_cli.tui import run_tui
 
 app = App(name="argo", help="Argo CD helper CLI")
+
+
+def tui() -> None:
+    """Interactive table (rich + ctrl-keys). Requires a TTY."""
+    if not sys.stdout.isatty():
+        die("interactive mode requires a TTY; pass a WORKLOAD or use a subcommand")
+    k = K8s()
+    run_tui(k)
+
+
+app.default_command = tui
 
 
 def match_apps(apps: list[dict], workload: str) -> list[dict]:

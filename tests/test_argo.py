@@ -1,5 +1,6 @@
 import pytest
-import sphr2k_cli.tools.argo as argo
+
+from sphr2k_cli.tools import argo
 
 
 def test_match_apps():

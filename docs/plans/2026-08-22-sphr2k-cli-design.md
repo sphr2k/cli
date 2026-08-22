@@ -13,7 +13,7 @@ This repo is intentionally **not** homelab-specific (no overlap with the Go CLIs
 
 ## Stack
 
-- **Python 3.12+**, managed with **uv** (`uv tool install .` for distribution).
+- **Python 3.14**, managed with **uv** (`uv tool install .` for distribution).
 - **Cyclopts** — argument parsing + command scaffolding; generates rich-formatted
   help out of the box (no separate `rich` help wiring needed).
 - **rich** — console output, logging, error reporting.

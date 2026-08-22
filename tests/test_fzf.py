@@ -1,4 +1,4 @@
-import sphr2k_cli.fzf as fzf
+from sphr2k_cli import fzf
 
 
 def test_select_multi_maps_back(monkeypatch):

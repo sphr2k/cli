@@ -1,5 +1,6 @@
 import pytest
-import sphr2k_cli.deps as deps
+
+from sphr2k_cli import deps
 
 
 def test_require_commands_missing(monkeypatch):

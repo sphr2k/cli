@@ -1,5 +1,6 @@
-from collections.abc import Iterable, Callable
+from collections.abc import Callable, Iterable
 from typing import Any
+
 from iterfzf import iterfzf
 
 

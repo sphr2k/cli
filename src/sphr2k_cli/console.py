@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import logging
+from typing import NoReturn
 
 from rich.console import Console
 from rich.logging import RichHandler
@@ -15,6 +18,6 @@ logging.basicConfig(
 log = logging.getLogger("sphr2k")
 
 
-def die(msg: str, code: int = 1) -> None:
+def die(msg: str, code: int = 1) -> NoReturn:
     err_console.print(f"[red]Error:[/red] {msg}")
     raise SystemExit(code)

@@ -1,3 +1,4 @@
+# pyright: reportAny=false, reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false
 from __future__ import annotations
 
 import datetime
@@ -25,7 +26,7 @@ def _object(value: object) -> JsonObject:
 
 
 def _sequence(value: object) -> Sequence[object]:
-    return cast(Sequence[object], value) if isinstance(value, list | tuple) else ()
+    return cast(Sequence[object], value) if isinstance(value, (list, tuple)) else ()
 
 
 def _string(value: object, default: str = "") -> str:
@@ -33,6 +34,10 @@ def _string(value: object, default: str = "") -> str:
 
 
 class ArgoClient:
+    custom: client.CustomObjectsApi
+    apps: client.AppsV1Api
+    core: client.CoreV1Api
+
     def __init__(self) -> None:
         self._load_config()
 
@@ -83,7 +88,9 @@ class ArgoClient:
         sync_policy = _object(spec.get("syncPolicy"))
         automated_value = sync_policy.get("automated")
         automated = _object(automated_value)
-        autosync_enabled = bool(automated_value is not None and automated.get("enabled") is not False)
+        autosync_enabled = bool(
+            automated_value is not None and automated.get("enabled") is not False
+        )
 
         health = _object(status.get("health"))
         sync = _object(status.get("sync"))
@@ -98,7 +105,9 @@ class ArgoClient:
         comment = f"render: {history_revision[:8]}" if history_revision else ""
 
         sync_result = _object(operation_state.get("syncResult"))
-        result_revision = _string(sync_result.get("revision")) or _string(sync.get("revision"))
+        result_revision = _string(sync_result.get("revision")) or _string(
+            sync.get("revision")
+        )
         last_result = f"to {result_revision[:7]}" if result_revision else ""
 
         operation_status = ArgoClient._operation_status(
@@ -121,7 +130,8 @@ class ArgoClient:
             operation_started_at=_string(operation_state.get("startedAt")),
             operation_finished_at=_string(operation_state.get("finishedAt")),
             resource_version=_string(metadata.get("resourceVersion")),
-            observed_at=_string(status.get("observedAt")) or _string(status.get("reconciledAt")),
+            observed_at=_string(status.get("observedAt"))
+            or _string(status.get("reconciledAt")),
         )
 
     @staticmethod
@@ -227,12 +237,10 @@ class ArgoClient:
         )
 
     def reconciler_pod_names(self) -> dict[str, list[str]]:
-        pod_list = self._with_auth_retry(
-            lambda: self.core.list_namespaced_pod("argocd")
-        )
+        pod_list = self._with_auth_retry(lambda: self.core.list_namespaced_pod("argocd"))
         names = [
             pod.metadata.name
-            for pod in pod_list.items
+            for pod in (pod_list.items or [])
             if pod.metadata is not None and pod.metadata.name is not None
         ]
         return {

@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Protocol
+from typing import ClassVar, Protocol
 
 
 class RefreshMode(Enum):
@@ -51,10 +51,10 @@ class CompletionProbe[T](ABC):
 
 
 class SelectionAction[T](ABC):
-    id: str
-    key: str
-    label: str
-    refresh_mode: RefreshMode = RefreshMode.ONCE
+    id: ClassVar[str]
+    key: ClassVar[str]
+    label: ClassVar[str]
+    refresh_mode: ClassVar[RefreshMode] = RefreshMode.ONCE
 
     def confirmation(self, items: Sequence[T]) -> str | None:
         return None
@@ -165,5 +165,18 @@ class SelectorConfig[T, K: Hashable]:
         if len(action_keys) != len(set(action_keys)):
             raise ValueError("action bindings must be unique")
 
-        if self.accept is not None and self.accept.key in action_keys:
-            raise ValueError("accept binding conflicts with an action binding")
+        framework_keys = self._framework_keys()
+        if set(action_keys) & framework_keys:
+            raise ValueError("action binding conflicts with a framework binding")
+
+    def _framework_keys(self) -> set[str]:
+        bindings = self.bindings
+        keys = set(bindings.quit)
+        keys.update((bindings.help, bindings.backspace, bindings.clear_filter))
+        if self.multi_select:
+            keys.add(bindings.toggle_mark)
+        if bindings.copy is not None:
+            keys.add(bindings.copy)
+        if self.accept is not None:
+            keys.add(self.accept.key)
+        return keys

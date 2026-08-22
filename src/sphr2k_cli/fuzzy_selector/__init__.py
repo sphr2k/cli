@@ -14,7 +14,13 @@ from .model import (
     SelectorConfig,
     SelectorHooks,
 )
-from .runtime import SelectorRuntime, SelectorState, StaticSource, fuzzy_match
+from .runtime import (
+    RuntimeUpdate,
+    SelectorRuntime,
+    SelectorState,
+    StaticSource,
+    fuzzy_match,
+)
 from .textual import FuzzySelectorApp, select_many, select_one
 
 __all__ = [
@@ -29,6 +35,7 @@ __all__ = [
     "RefreshEvent",
     "RefreshMode",
     "RefreshReason",
+    "RuntimeUpdate",
     "SelectionAction",
     "SelectorBindings",
     "SelectorConfig",

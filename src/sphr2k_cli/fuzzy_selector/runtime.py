@@ -85,16 +85,15 @@ class SelectorRuntime[T, K: Hashable]:
             raise ValueError(f"unknown selector action: {action_id}") from error
 
     async def load(self, reason: RefreshReason) -> None:
-        await self.config.hooks.before_refresh(
-            RefreshEvent(reason=reason, items=self.state.items)
-        )
+        hooks = self.config.hooks
         try:
+            await hooks.before_refresh(RefreshEvent(reason=reason, items=self.state.items))
             items = tuple(await self.config.source.load())
+            self.state.replace_items(items, self.config.key)
+            await hooks.after_refresh(RefreshEvent(reason=reason, items=items))
         except Exception as error:
-            await self.config.hooks.on_error(error)
+            await hooks.on_error(error)
             raise
-        self.state.replace_items(items, self.config.key)
-        await self.config.hooks.after_refresh(RefreshEvent(reason=reason, items=items))
 
     def visible_items(self) -> tuple[T, ...]:
         visible = tuple(
@@ -160,8 +159,8 @@ class SelectorRuntime[T, K: Hashable]:
         self.state.status = f"{action.label}: {len(selected)} item(s)"
 
         event = ActionEvent(action_id=action.id, items=selected)
-        await self.config.hooks.before_action(event)
         try:
+            await self.config.hooks.before_action(event)
             await action.execute(selected)
             await self.config.hooks.after_action(event)
             yield RuntimeUpdate.ACTION_STARTED

@@ -1,26 +1,21 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Hashable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Hashable, Sequence
 from enum import Enum, auto
 
+from .matching import fuzzy_match
 from .model import (
     ActionEvent,
     CompletionProbe,
+    PollEvent,
     RefreshEvent,
     RefreshMode,
     RefreshReason,
     SelectionAction,
     SelectorConfig,
 )
-
-
-def fuzzy_match(target: str, query: str) -> bool:
-    if not query:
-        return True
-    characters = iter(target.casefold())
-    return all(character in characters for character in query.casefold())
+from .state import SelectorState
 
 
 class RuntimeUpdate(Enum):
@@ -28,35 +23,6 @@ class RuntimeUpdate(Enum):
     ITEMS_REFRESHED = auto()
     PROGRESS = auto()
     COMPLETED = auto()
-
-
-@dataclass(slots=True)
-class SelectorState[T, K: Hashable]:
-    items: tuple[T, ...] = ()
-    query: str = ""
-    marked: set[K] = field(default_factory=set)
-    sort_column: str | None = None
-    sort_reverse: bool = False
-    pending: set[K] = field(default_factory=set)
-    done: set[K] = field(default_factory=set)
-    timed_out: set[K] = field(default_factory=set)
-    busy: bool = False
-    status: str = ""
-
-    def replace_items(self, items: Sequence[T], key_of: Callable[[T], K]) -> None:
-        self.items = tuple(items)
-        available = {key_of(item) for item in self.items}
-        self.marked.intersection_update(available)
-
-    def toggle_mark(self, key: K) -> None:
-        if key in self.marked:
-            self.marked.remove(key)
-        else:
-            self.marked.add(key)
-
-    def clear_activity(self) -> None:
-        self.done.clear()
-        self.timed_out.clear()
 
 
 class StaticSource[T]:
@@ -150,15 +116,14 @@ class SelectorRuntime[T, K: Hashable]:
         if not selected:
             return
 
-        selected_keys = {self.config.key(item) for item in selected}
-        probes = self._completion_probes(action, selected)
-        self.state.pending = set(selected_keys)
+        self.state.pending = {self.config.key(item) for item in selected}
         self.state.done.clear()
         self.state.timed_out.clear()
         self.state.busy = True
         self.state.status = f"{action.label}: {len(selected)} item(s)"
-
+        probes = self._completion_probes(action, selected)
         event = ActionEvent(action_id=action.id, items=selected)
+
         try:
             await self.config.hooks.before_action(event)
             await action.execute(selected)
@@ -208,7 +173,7 @@ class SelectorRuntime[T, K: Hashable]:
                 self.state.pending.clear()
                 yield RuntimeUpdate.ITEMS_REFRESHED
             case RefreshMode.POLL:
-                async for update in self._poll(probes):
+                async for update in self._poll(action.id, probes):
                     yield update
 
         self.state.busy = False
@@ -221,12 +186,16 @@ class SelectorRuntime[T, K: Hashable]:
 
     async def _poll(
         self,
+        action_id: str,
         probes: dict[K, CompletionProbe[T]],
     ) -> AsyncIterator[RuntimeUpdate]:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.config.polling.timeout_seconds
+        attempt = 0
 
         while self.state.pending and loop.time() < deadline:
+            attempt += 1
+            before = len(self.state.pending)
             await self.load(RefreshReason.POLL)
             completed = {
                 key
@@ -235,6 +204,14 @@ class SelectorRuntime[T, K: Hashable]:
             }
             self.state.pending.difference_update(completed)
             self.state.done.update(completed)
+            await self.config.hooks.after_poll(
+                PollEvent(
+                    action_id=action_id,
+                    attempt=attempt,
+                    pending=len(self.state.pending),
+                    completed=before - len(self.state.pending),
+                )
+            )
             yield RuntimeUpdate.PROGRESS
             if self.state.pending:
                 await asyncio.sleep(self.config.polling.interval_seconds)
@@ -242,4 +219,12 @@ class SelectorRuntime[T, K: Hashable]:
         if self.state.pending:
             self.state.timed_out.update(self.state.pending)
             self.state.pending.clear()
+            event = PollEvent(
+                action_id=action_id,
+                attempt=attempt,
+                pending=0,
+                completed=0,
+                timed_out=True,
+            )
+            await self.config.hooks.on_poll_timeout(event)
             yield RuntimeUpdate.PROGRESS

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sphr2k_cli.argo.client import ArgoClient
 from sphr2k_cli.argo.model import ArgoApplication
+from sphr2k_cli.argo.parser import parse_application
 
 
 RAW_APPLICATION = {
@@ -45,7 +46,7 @@ def application() -> ArgoApplication:
 
 
 def test_parse_application_returns_typed_model() -> None:
-    item = ArgoClient._parse_application(RAW_APPLICATION)
+    item = parse_application(RAW_APPLICATION)
     assert isinstance(item, ArgoApplication)
     assert item.key == "argocd/envoy"
     assert item.autosync_enabled is True
@@ -69,4 +70,5 @@ def test_disable_and_enable_autosync_patch_expected_fields() -> None:
     assert fake.body is not None
     enabled = fake.body
     assert enabled["spec"]["syncPolicy"]["automated"]["enabled"] is True
-    assert enabled["metadata"]["annotations"]["ops.homelab.sphr2k.io/autosync-suspended-until"] is None
+    annotations = enabled["metadata"]["annotations"]
+    assert annotations["ops.homelab.sphr2k.io/autosync-suspended-until"] is None

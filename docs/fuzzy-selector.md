@@ -4,25 +4,44 @@
 
 Provide one reusable, keyboard-driven Textual selector for arbitrary typed Python objects. The framework must not know anything about Kubernetes, Argo CD, or any other consumer domain.
 
-The architecture is intentionally split into three layers:
+Dependencies point in one direction:
 
 ```text
 consumer domain
     ↓
-fuzzy_selector model + runtime
+fuzzy_selector model + state + runtime
     ↓
 fuzzy_selector Textual frontend
 ```
 
-Dependencies only point downward. Domain code supplies behavior through typed objects and protocols; the framework never imports a consumer.
+Domain code supplies behavior through typed objects and protocols; the framework never imports a consumer.
 
-## Core concepts
+## Package layout
+
+```text
+fuzzy_selector/
+├── __init__.py
+├── matching.py          pure fuzzy matching
+├── model.py             public contracts and events
+├── state.py             mutable selector state
+├── runtime.py           refresh/action/poll orchestration
+└── textual/
+    ├── __init__.py
+    ├── app.py            Textual controller + table rendering
+    ├── clipboard.py      platform clipboard adapter
+    ├── screens.py        confirmation/help modals
+    └── selection.py      select_one/select_many convenience API
+```
+
+## Core contracts
 
 ### `SelectorConfig[T, K]`
 
-The composition root for one selector. It contains the source, stable key function, searchable projection, copy projection, columns, actions, hooks, polling policy, and bindings.
+The composition root for one selector. It contains the source, stable key function, searchable projection, copy projection, columns, actions, hooks, polling policy, and framework bindings.
 
-`K` is constrained to `Hashable` because keys are used for selection and progress tracking. The UI does not reconstruct identity from rendered table cells.
+`K` is constrained to `Hashable`. Identity is never reconstructed from rendered table cells.
+
+Configuration rejects duplicate column keys, duplicate action IDs, duplicate action key bindings, and collisions between action bindings and framework bindings.
 
 ### `ItemSource[T]`
 
@@ -31,9 +50,7 @@ class ItemSource[T](Protocol):
     async def load(self) -> Sequence[T]: ...
 ```
 
-All refresh paths use the same source contract: initial load, explicit refresh, action refresh, completion polling, and optional idle polling.
-
-Synchronous APIs belong behind a source adapter and can use `asyncio.to_thread` there.
+All refresh paths use this contract: initial load, action refresh, completion polling, and optional idle refresh. Synchronous backends belong behind an adapter and can use `asyncio.to_thread` there.
 
 ### `Column[T]`
 
@@ -41,9 +58,7 @@ A column owns its render projection and optional style projection. Filtering is 
 
 ### `SelectionAction[T]`
 
-Actions are polymorphic objects, not string kinds dispatched through conditionals.
-
-Each action defines:
+Actions are polymorphic objects, not string kinds dispatched through conditionals. Each action defines:
 
 - stable `id`
 - key binding
@@ -51,9 +66,9 @@ Each action defines:
 - `RefreshMode`
 - optional confirmation
 - async `execute(items)` implementation
-- optional completion probe factory
+- optional completion-probe factory
 
-The framework only asks the selected action what it needs. It never switches on domain action names.
+The runtime only asks the selected action what it needs. It never switches on domain action names.
 
 ### `CompletionProbe[T]`
 
@@ -65,21 +80,23 @@ class CompletionProbe[T](ABC):
     def complete(self, current: T | None) -> bool: ...
 ```
 
-The probe captures the pre-action baseline when it is created. The runtime then reloads the source and feeds the latest item to the probe until all selected items complete or the generic timeout expires.
+A probe captures the pre-action baseline when it is created. The runtime reloads the source and feeds the latest item to the probe until all selected items complete or the generic timeout expires.
 
 This supports arbitrary semantics: status transitions, generation changes, resource versions, job completion, API state, or disappearance of an item.
 
 ### `SelectorHooks[T]`
 
-Lifecycle hooks exist at architectural boundaries:
+Lifecycle hooks exist only at architectural boundaries:
 
 - `before_refresh`
 - `after_refresh`
 - `before_action`
 - `after_action`
+- `after_poll`
+- `on_poll_timeout`
 - `on_error`
 
-Hooks are extension points, not the primary control flow. Normal behavior belongs in sources, actions, probes, columns, and the runtime.
+`PollEvent` exposes the action ID, attempt number, pending count, completed count, and timeout state. Hooks are extension points, not the primary control flow.
 
 ## Runtime state
 
@@ -94,70 +111,67 @@ Hooks are extension points, not the primary control flow. Normal behavior belong
 - timed-out keys
 - busy/status state
 
-The runtime owns filtering, sorting, selection resolution, refresh orchestration, action execution, and polling. This makes the behavior directly unit-testable without a terminal UI.
+`SelectorRuntime[T, K]` owns filtering, sorting, selection resolution, refresh orchestration, action execution, and polling. These behaviors are unit-testable without a terminal UI.
 
 ## Textual frontend
 
-`FuzzySelectorApp[T, K]` is a generic renderer/controller over `SelectorRuntime`.
+`FuzzySelectorApp[T, K]` is a generic view/controller over `SelectorRuntime`.
 
-It owns only UI concerns:
+It owns UI concerns only:
 
 - table rendering
 - filter keystrokes
-- cursor movement
+- cursor selection
 - mark-and-advance behavior
 - dynamic action bindings
-- confirmation modal
-- help modal
-- clipboard integration
-- progress glyph animation
+- confirmation/help screens
+- clipboard invocation
+- progress animation
 - header-click sorting
 
-It contains no consumer-specific branching.
-
-`select_many()` and `select_one()` use the same application in selection-return mode, so CLI subcommands do not need a second selector implementation.
+`select_many()` and `select_one()` use the same application in selection-return mode. CLI consumers therefore do not need a second selector implementation.
 
 ## Polling model
 
-There is exactly one polling orchestration path in `SelectorRuntime`.
+There is exactly one action-refresh orchestration path:
 
 ```text
 action
   ├─ NONE → finish immediately
   ├─ ONCE → reload source once
-  └─ POLL → build probes → reload source → evaluate probes → repeat
+  └─ POLL → build probes → reload source → evaluate probes → emit PollEvent → repeat
 ```
 
-Domain semantics live exclusively inside the probes.
-
-Optional idle polling uses the same `ItemSource.load()` and lifecycle hooks with a distinct `RefreshReason.IDLE`.
+Domain completion semantics live exclusively inside probes. Optional idle refresh uses the same `ItemSource.load()` and refresh hooks with `RefreshReason.IDLE`.
 
 ## Argo adapter
 
-Argo CD is a consumer, not part of the framework.
+Argo CD is a consumer, not part of the framework:
 
 ```text
 sphr2k_cli/argo/
 ├── model.py      ArgoApplication dataclass
-├── client.py     Kubernetes API boundary + raw-object parsing
+├── parser.py     raw Kubernetes object → typed model
+├── client.py     Kubernetes SDK I/O + auth retry + mutations
 ├── source.py     async ItemSource adapter
-├── actions.py    sync / force / autosync / refresh actions + probes
+├── actions.py    actions + completion probes
 └── ui.py         columns + selector composition
 ```
 
-Raw Kubernetes response dictionaries stop in `client.py`. Everything above that boundary uses `ArgoApplication`.
+Raw Kubernetes response dictionaries stop at the parser/client boundary. Everything above it uses `ArgoApplication`.
 
-Argo-specific polling rules are implemented as `SyncCompletionProbe` and `RefreshCompletionProbe`; the generic runtime is unaware of Argo operation phases or resource versions.
+Argo-specific completion rules live in `SyncCompletionProbe` and `RefreshCompletionProbe`; the generic runtime is unaware of Argo operation phases or resource versions.
 
-## Non-negotiable design rules
+## Non-negotiable rules
 
 - No raw `dict` domain objects outside backend parsing boundaries.
 - No `Any` in the public framework API.
 - No action-kind string dispatch chains.
 - No consumer imports from `fuzzy_selector`.
-- No Textual imports in domain/runtime modules.
+- No Textual imports in matching/model/state/runtime modules.
 - Stable typed keys define identity.
 - All refreshes go through `ItemSource`.
-- All polling goes through `CompletionProbe`.
+- All completion polling goes through `CompletionProbe`.
 - Actions own action behavior; columns own presentation projections.
-- Framework behavior is unit-tested independently from consumer behavior.
+- Hooks observe extension points; they do not replace the normal control flow.
+- Framework behavior is tested independently from consumer behavior.

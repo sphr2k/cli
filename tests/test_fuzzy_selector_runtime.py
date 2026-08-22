@@ -8,11 +8,13 @@ import pytest
 from sphr2k_cli.fuzzy_selector import (
     Column,
     CompletionProbe,
+    PollEvent,
     PollingConfig,
     RefreshMode,
     RefreshReason,
     SelectionAction,
     SelectorConfig,
+    SelectorHooks,
     SelectorRuntime,
     StaticSource,
     fuzzy_match,
@@ -54,7 +56,24 @@ class CompleteAction(SelectionAction[Item]):
         return DoneProbe()
 
 
-def config_for(source, *, actions: tuple[SelectionAction[Item], ...] = ()) -> SelectorConfig[Item, str]:
+class HookRecorder(SelectorHooks[Item]):
+    def __init__(self) -> None:
+        self.polls: list[PollEvent] = []
+        self.timeouts: list[PollEvent] = []
+
+    async def after_poll(self, event: PollEvent) -> None:
+        self.polls.append(event)
+
+    async def on_poll_timeout(self, event: PollEvent) -> None:
+        self.timeouts.append(event)
+
+
+def config_for(
+    source,
+    *,
+    actions: tuple[SelectionAction[Item], ...] = (),
+    hooks: SelectorHooks[Item] | None = None,
+) -> SelectorConfig[Item, str]:
     return SelectorConfig(
         title="test",
         source=source,
@@ -63,6 +82,7 @@ def config_for(source, *, actions: tuple[SelectionAction[Item], ...] = ()) -> Se
         copy_text=lambda item: item.name,
         columns=(Column(key="name", title="NAME", render=lambda item: item.name),),
         actions=actions,
+        hooks=hooks or SelectorHooks(),
         polling=PollingConfig(interval_seconds=0.001, timeout_seconds=0.05),
     )
 
@@ -94,12 +114,15 @@ async def test_filter_sort_and_selection_are_domain_state() -> None:
     assert runtime.selected_items("b") == (items[1],)
 
 
-async def test_polling_action_uses_completion_probe_not_action_id() -> None:
+async def test_polling_action_uses_completion_probe_and_hooks() -> None:
     initial = Item("app", "application", "idle")
     running = Item("app", "application", "running")
     done = Item("app", "application", "done")
     source = QueueSource(((initial,), (running,), (done,)))
-    runtime = SelectorRuntime(config_for(source, actions=(CompleteAction(),)))
+    hooks = HookRecorder()
+    runtime = SelectorRuntime(
+        config_for(source, actions=(CompleteAction(),), hooks=hooks)
+    )
     await runtime.load(RefreshReason.INITIAL)
 
     updates = [
@@ -112,6 +135,9 @@ async def test_polling_action_uses_completion_probe_not_action_id() -> None:
     assert runtime.state.done == {"app"}
     assert runtime.state.pending == set()
     assert runtime.state.timed_out == set()
+    assert [event.attempt for event in hooks.polls] == [1, 2]
+    assert hooks.polls[-1].completed == 1
+    assert hooks.timeouts == []
 
 
 def test_unknown_action_is_rejected() -> None:

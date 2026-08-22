@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from textual.widgets import DataTable
@@ -13,7 +13,6 @@ from sphr2k_cli.fuzzy_selector import (
     SelectorConfig,
     StaticSource,
 )
-from sphr2k_cli.fuzzy_selector import textual as textual_module
 from sphr2k_cli.fuzzy_selector.textual import HelpScreen
 
 
@@ -36,7 +35,11 @@ class CaptureAction(SelectionAction[Item]):
         self.calls.append(tuple(item.key for item in items))
 
 
-def make_app(action: CaptureAction | None = None) -> FuzzySelectorApp[Item, str]:
+def make_app(
+    action: CaptureAction | None = None,
+    *,
+    clipboard: Callable[[str], bool] | None = None,
+) -> FuzzySelectorApp[Item, str]:
     items = (Item("a", "alpha"), Item("b", "beta"))
     config = SelectorConfig(
         title="items",
@@ -47,7 +50,7 @@ def make_app(action: CaptureAction | None = None) -> FuzzySelectorApp[Item, str]
         columns=(Column(key="name", title="NAME", render=lambda item: item.name),),
         actions=(action,) if action is not None else (),
     )
-    return FuzzySelectorApp(config)
+    return FuzzySelectorApp(config, clipboard=clipboard)
 
 
 async def test_mount_filter_and_mark() -> None:
@@ -76,14 +79,14 @@ async def test_registered_action_runs_for_marked_selection() -> None:
         assert action.calls == [("a",)]
 
 
-async def test_copy_uses_configured_projection(monkeypatch) -> None:
+async def test_copy_uses_configured_projection() -> None:
     copied: list[str] = []
-    monkeypatch.setattr(
-        textual_module,
-        "copy_to_clipboard",
-        lambda text: not copied.append(text),
-    )
-    app = make_app()
+
+    def capture(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    app = make_app(clipboard=capture)
     async with app.run_test() as pilot:
         await pilot.pause()
         await pilot.press("c")

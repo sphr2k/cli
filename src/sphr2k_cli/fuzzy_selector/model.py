@@ -109,6 +109,15 @@ class ActionEvent[T]:
     items: tuple[T, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class PollEvent:
+    action_id: str
+    attempt: int
+    pending: int
+    completed: int
+    timed_out: bool = False
+
+
 class SelectorHooks[T]:
     async def before_refresh(self, event: RefreshEvent[T]) -> None:
         return None
@@ -120,6 +129,12 @@ class SelectorHooks[T]:
         return None
 
     async def after_action(self, event: ActionEvent[T]) -> None:
+        return None
+
+    async def after_poll(self, event: PollEvent) -> None:
+        return None
+
+    async def on_poll_timeout(self, event: PollEvent) -> None:
         return None
 
     async def on_error(self, error: Exception) -> None:
@@ -165,8 +180,7 @@ class SelectorConfig[T, K: Hashable]:
         if len(action_keys) != len(set(action_keys)):
             raise ValueError("action bindings must be unique")
 
-        framework_keys = self._framework_keys()
-        if set(action_keys) & framework_keys:
+        if set(action_keys) & self._framework_keys():
             raise ValueError("action binding conflicts with a framework binding")
 
     def _framework_keys(self) -> set[str]:

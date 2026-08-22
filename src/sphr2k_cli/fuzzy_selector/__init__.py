@@ -1,3 +1,4 @@
+from .matching import fuzzy_match
 from .model import (
     AcceptBinding,
     ActionEvent,
@@ -5,6 +6,7 @@ from .model import (
     Column,
     CompletionProbe,
     ItemSource,
+    PollEvent,
     PollingConfig,
     RefreshEvent,
     RefreshMode,
@@ -14,13 +16,8 @@ from .model import (
     SelectorConfig,
     SelectorHooks,
 )
-from .runtime import (
-    RuntimeUpdate,
-    SelectorRuntime,
-    SelectorState,
-    StaticSource,
-    fuzzy_match,
-)
+from .runtime import RuntimeUpdate, SelectorRuntime, StaticSource
+from .state import SelectorState
 from .textual import FuzzySelectorApp, select_many, select_one
 
 __all__ = [
@@ -31,6 +28,7 @@ __all__ = [
     "CompletionProbe",
     "FuzzySelectorApp",
     "ItemSource",
+    "PollEvent",
     "PollingConfig",
     "RefreshEvent",
     "RefreshMode",

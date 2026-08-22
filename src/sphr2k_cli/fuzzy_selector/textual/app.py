@@ -1,54 +1,19 @@
 from __future__ import annotations
 
-import subprocess
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable
 
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Container
 from textual.events import Key
-from textual.screen import ModalScreen
 from textual.timer import Timer
-from textual.widgets import Button, DataTable, Footer, Header, Static
+from textual.widgets import DataTable, Footer, Header, Static
 from textual.worker import WorkerCancelled
 
-from .model import (
-    AcceptBinding,
-    Column,
-    RefreshReason,
-    SelectorBindings,
-    SelectorConfig,
-)
-from .runtime import SelectorRuntime, StaticSource
-
-
-class ConfirmScreen(ModalScreen[bool]):
-    def __init__(self, message: str) -> None:
-        super().__init__()
-        self.message = message
-
-    def compose(self) -> ComposeResult:
-        yield Static(self.message, id="confirm-msg")
-        yield Button("Yes", variant="primary", id="yes")
-        yield Button("No", id="no")
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(event.button.id == "yes")
-
-
-class HelpScreen(ModalScreen[None]):
-    BINDINGS = (
-        ("escape", "dismiss", "Close"),
-        ("q", "dismiss", "Close"),
-        ("?", "dismiss", "Close"),
-    )
-
-    def __init__(self, lines: Sequence[str]) -> None:
-        super().__init__()
-        self.lines = tuple(lines)
-
-    def compose(self) -> ComposeResult:
-        yield Static("\n".join(self.lines), id="help")
+from ..model import Column, RefreshReason, SelectorConfig
+from ..runtime import SelectorRuntime
+from .clipboard import copy_to_clipboard
+from .screens import ConfirmScreen, HelpScreen
 
 
 class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
@@ -58,10 +23,16 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
     #status { dock: bottom; padding: 0 1; background: $panel; }
     """
 
-    def __init__(self, config: SelectorConfig[T, K]) -> None:
+    def __init__(
+        self,
+        config: SelectorConfig[T, K],
+        *,
+        clipboard: Callable[[str], bool] | None = None,
+    ) -> None:
         super().__init__()
         self.config = config
         self.runtime = SelectorRuntime(config)
+        self._clipboard = clipboard or copy_to_clipboard
         self._spin_index = 0
         self._spin_timer: Timer | None = None
         self._idle_timer: Timer | None = None
@@ -101,11 +72,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         for key in bindings.quit:
             self.bind(key, "quit_selector", "Quit")
         if self.config.accept is not None:
-            self.bind(
-                self.config.accept.key,
-                "accept",
-                self.config.accept.label,
-            )
+            self.bind(self.config.accept.key, "accept", self.config.accept.label)
         for action in self.runtime.actions:
             self.bind(
                 action.key,
@@ -176,21 +143,24 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
         visible = self.runtime.visible_items()
         self._row_id_by_key.clear()
         for index, item in enumerate(visible):
-            key = self.config.key(item)
-            row_id = f"row:{index}"
-            self._row_id_by_key[key] = row_id
-            cells: list[Text] = [self._activity_cell(key)]
-            if self.config.multi_select:
-                mark = self.config.mark_glyph if key in self.runtime.state.marked else " "
-                cells.append(Text(mark, style="bold"))
-            cells.extend(self._column_cell(column, item) for column in self.config.columns)
-            table.add_row(*cells, key=row_id)
+            self._add_row(table, index, item)
 
         prompt = self.runtime.state.query or "type to filter…"
         self.query_one("#filter", Static).update(
             f"filter: {prompt}  ({len(visible)}/{len(self.runtime.state.items)})"
         )
         self._paint_status()
+
+    def _add_row(self, table: DataTable, index: int, item: T) -> None:
+        key = self.config.key(item)
+        row_id = f"row:{index}"
+        self._row_id_by_key[key] = row_id
+        cells: list[Text] = [self._activity_cell(key)]
+        if self.config.multi_select:
+            mark = self.config.mark_glyph if key in self.runtime.state.marked else " "
+            cells.append(Text(mark, style="bold"))
+        cells.extend(self._column_cell(column, item) for column in self.config.columns)
+        table.add_row(*cells, key=row_id)
 
     def _activity_cell(self, key: K) -> Text:
         state = self.runtime.state
@@ -209,8 +179,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
 
     def _cursor_key(self) -> K | None:
         visible = self.runtime.visible_items()
-        table = self.query_one(DataTable)
-        index = table.cursor_row
+        index = self.query_one(DataTable).cursor_row
         if not 0 <= index < len(visible):
             return None
         return self.config.key(visible[index])
@@ -237,9 +206,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
             return
         payload = "\n".join(self.config.copy_text(item) for item in items)
         message = (
-            f"copied {len(items)} item(s)"
-            if copy_to_clipboard(payload)
-            else "copy failed"
+            f"copied {len(items)} item(s)" if self._clipboard(payload) else "copy failed"
         )
         self._status(message)
 
@@ -291,11 +258,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
             return
         self.push_screen(
             ConfirmScreen(confirmation),
-            lambda confirmed: self._confirmed_action(
-                confirmed,
-                action_id,
-                items,
-            ),
+            lambda confirmed: self._confirmed_action(confirmed, action_id, items),
         )
 
     def _confirmed_action(
@@ -352,9 +315,7 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
             if self.runtime.state.busy
             else " "
         )
-        self.query_one("#status", Static).update(
-            f"{glyph} {self.runtime.state.status}"
-        )
+        self.query_one("#status", Static).update(f"{glyph} {self.runtime.state.status}")
 
     def _status(self, message: str) -> None:
         self.runtime.state.status = message
@@ -372,63 +333,3 @@ class FuzzySelectorApp[T, K: Hashable](App[tuple[T, ...]]):
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         self.runtime.toggle_sort(str(event.column_key))
         self._render()
-
-
-def copy_to_clipboard(text: str) -> bool:
-    commands = (["pbcopy"], ["xclip", "-selection", "clipboard"], ["clip"])
-    for command in commands:
-        try:
-            subprocess.run(command, input=text, text=True, check=True, timeout=2)
-            return True
-        except (FileNotFoundError, subprocess.SubprocessError):
-            continue
-    return False
-
-
-def select_many[T, K: Hashable](
-    items: Sequence[T],
-    *,
-    key: Callable[[T], K],
-    label: Callable[[T], str],
-    title: str = "Select",
-    search_text: Callable[[T], str] | None = None,
-) -> tuple[T, ...]:
-    if not items:
-        return ()
-    config = SelectorConfig(
-        title=title,
-        source=StaticSource(items),
-        key=key,
-        search_text=search_text or label,
-        copy_text=label,
-        columns=(Column(key="item", title="ITEM", render=label),),
-        accept=AcceptBinding(),
-        multi_select=True,
-        bindings=SelectorBindings(copy=None),
-    )
-    return FuzzySelectorApp(config).run() or ()
-
-
-def select_one[T, K: Hashable](
-    items: Sequence[T],
-    *,
-    key: Callable[[T], K],
-    label: Callable[[T], str],
-    title: str = "Select",
-    search_text: Callable[[T], str] | None = None,
-) -> T | None:
-    if not items:
-        return None
-    config = SelectorConfig(
-        title=title,
-        source=StaticSource(items),
-        key=key,
-        search_text=search_text or label,
-        copy_text=label,
-        columns=(Column(key="item", title="ITEM", render=label),),
-        accept=AcceptBinding(),
-        multi_select=False,
-        bindings=SelectorBindings(copy=None),
-    )
-    selected = FuzzySelectorApp(config).run()
-    return selected[0] if selected else None

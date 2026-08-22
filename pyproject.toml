@@ -1,12 +1,11 @@
 [project]
 name = "sphr2k-cli"
 version = "0.1.0"
-description = "Personal CLI toolkit"
+description = "Typed Python CLI toolkit with a reusable fuzzy selector TUI"
 requires-python = ">=3.14"
 dependencies = [
     "cyclopts>=3",
     "rich>=13",
-    "iterfzf>=1",
     "kubernetes>=30",
     "textual>=0.80",
 ]
@@ -15,10 +14,32 @@ dependencies = [
 argo = "sphr2k_cli.tools.argo:app"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "pytest-asyncio>=0.24"]
+dev = [
+    "pyright>=1.1.400",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["B", "E4", "E7", "E9", "F", "I", "RUF", "SIM", "UP"]
+
+[tool.pyright]
+pythonVersion = "3.14"
+typeCheckingMode = "strict"
+reportMissingTypeStubs = false
+include = [
+    "src/sphr2k_cli/fuzzy_selector",
+    "src/sphr2k_cli/argo",
+    "src/sphr2k_cli/tools/argo.py",
+]
 
 [build-system]
 requires = ["hatchling"]

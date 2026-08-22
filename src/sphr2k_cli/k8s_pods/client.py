@@ -74,23 +74,32 @@ class K8sPodsClient:
             )
         return pods
 
-    def exec_shell(self, pod: Pod) -> None:
+    def exec_shell(self, pod: Pod, container: str | None = None) -> None:
         # interactive exec - uses kubectl as subprocess for proper TTY handling
+        target_container = container or (pod.containers[0] if pod.containers else None)
+        base_probe = ["kubectl", "exec", "-n", pod.namespace, pod.name]
+        base_exec = ["kubectl", "exec", "-it", "-n", pod.namespace, pod.name]
+        if target_container:
+            base_probe += ["-c", target_container]
+            base_exec += ["-c", target_container]
         # try shells in order
         for shell in ("bash", "sh"):
             # probe
             probe = subprocess.run(
-                ["kubectl", "exec", "-n", pod.namespace, pod.name, "--", shell, "-c", "exit"],
+                [*base_probe, "--", shell, "-c", "exit"],
                 capture_output=True,
             )
             if probe.returncode == 0:
-                subprocess.run(["kubectl", "exec", "-it", "-n", pod.namespace, pod.name, "--", shell])
+                subprocess.run([*base_exec, "--", shell])
                 return
-        die(f"No viable shell in {pod.key}")
+        die(f"No viable shell in {pod.key}" + (f" container {target_container}" if target_container else ""))
 
-    def logs(self, pod: Pod) -> None:
+    def logs(self, pod: Pod, container: str | None = None) -> None:
         # simple: follow logs
-        subprocess.run(["kubectl", "logs", "-n", pod.namespace, pod.name, "--tail=100", "-f"])
+        cmd = ["kubectl", "logs", "-n", pod.namespace, pod.name, "--tail=100", "-f"]
+        if container:
+            cmd += ["-c", container]
+        subprocess.run(cmd)
 
     def delete_pod(self, pod: Pod) -> None:
         self._with_auth_retry(lambda: self.core.delete_namespaced_pod(pod.name, pod.namespace))

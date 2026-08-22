@@ -29,11 +29,10 @@ class ShellAction(SelectionAction[Pod]):
     async def execute(self, items: Sequence[Pod]) -> None:
         # Only shell into the first selected pod (like original kpodshell)
         pod = items[0]
-        # Use the client's exec_shell which handles container selection
-        # For framework, we need to handle container selection differently
-        # For now, just exec into the pod's first container via kubectl
-        # The client will handle interactive TTY
-        await asyncio.to_thread(self.client.exec_shell, pod)
+        # For multi-container pods, use first container (like original does for single)
+        # TODO: prompt container selection via second selector if needed
+        container = pod.containers[0] if pod.containers else None
+        await asyncio.to_thread(self.client.exec_shell, pod, container)
 
 
 class LogsAction(SelectionAction[Pod]):
@@ -47,7 +46,8 @@ class LogsAction(SelectionAction[Pod]):
 
     async def execute(self, items: Sequence[Pod]) -> None:
         pod = items[0]
-        await asyncio.to_thread(self.client.logs, pod)
+        container = pod.containers[0] if pod.containers else None
+        await asyncio.to_thread(self.client.logs, pod, container)
 
 
 class DeleteAction(SelectionAction[Pod]):

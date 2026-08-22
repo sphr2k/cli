@@ -2,6 +2,7 @@ import datetime
 import os
 
 from kubernetes import client, config
+from kubernetes.client.exceptions import ApiException
 
 from .console import die
 
@@ -15,7 +16,7 @@ class K8s:
         try:
             ctx = os.environ.get("KUBE_CONTEXT")
             config.load_kube_config(context=ctx)
-        except Exception as e:  # pragma: no cover - needs real kubeconfig
+        except Exception as e:  # noqa: BLE001  # pragma: no cover - needs real kubeconfig
             die(f"failed to load kubeconfig: {e}")
         self.custom = client.CustomObjectsApi()
         self.apps = client.AppsV1Api()
@@ -66,7 +67,7 @@ class K8s:
                     name=app["name"],
                     body=[{"op": "remove", "path": "/operation"}],
                 )
-            except Exception:
+            except ApiException:
                 pass
         self.annotate_refresh(app)
         self._patch(app, {
@@ -77,7 +78,7 @@ class K8s:
         })
 
     def disable_autosync(self, app: dict) -> None:
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.UTC)
         until = (now + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         actor = os.environ.get("USER", "unknown")
         self._patch(app, {

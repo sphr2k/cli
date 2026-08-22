@@ -137,6 +137,10 @@ def run_tui(k: K8s) -> None:
             else:
                 self.marked.add(key)
                 table.update_cell(key, "MARK", MARK)
+            # fzf-like: advance cursor to the next row for rapid multi-select
+            next_row = table.cursor_row + 1
+            if next_row < table.row_count:
+                table.move_cursor(row=next_row)
 
         def action_refresh(self) -> None:
             self.apps = self.kube.list_applications()

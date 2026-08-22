@@ -12,6 +12,7 @@ dependencies = [
 
 [project.scripts]
 argo = "sphr2k_cli.tools.argo:app"
+kpods = "sphr2k_cli.tools.kpods:app"
 
 [dependency-groups]
 dev = [
@@ -38,7 +39,9 @@ reportMissingTypeStubs = false
 include = [
     "src/sphr2k_cli/fuzzy_selector",
     "src/sphr2k_cli/argo",
+    "src/sphr2k_cli/k8s_pods",
     "src/sphr2k_cli/tools/argo.py",
+    "src/sphr2k_cli/tools/kpods.py",
 ]
 
 [build-system]

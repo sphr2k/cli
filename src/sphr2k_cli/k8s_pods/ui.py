@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import os
+
+from sphr2k_cli.fuzzy_selector import Column, FuzzySelectorApp, PollingConfig, SelectorConfig
+
+from .actions import DeleteAction, DescribeAction, LogsAction, ShellAction
+from .client import K8sPodsClient
+from .model import Pod
+from .source import PodsSource
+
+
+def _phase_style(item: Pod) -> str | None:
+    return {
+        "Running": "green",
+        "Pending": "yellow",
+        "Succeeded": "green",
+        "Failed": "red",
+        "Unknown": "dim",
+    }.get(item.phase)
+
+
+def _ready_style(item: Pod) -> str | None:
+    # ready like "1/1" -> green if all ready, yellow otherwise
+    try:
+        ready, total = item.ready.split("/")
+        if ready == total:
+            return "green"
+        return "yellow"
+    except Exception:
+        return None
+
+
+def create_pods_selector(
+    client: K8sPodsClient, namespace: str | None = None
+) -> SelectorConfig[Pod, str]:
+    return SelectorConfig(
+        title="kpods",
+        subtitle=namespace or os.environ.get("KUBE_CONTEXT", "default"),
+        source=PodsSource(client, namespace),
+        key=lambda item: item.key,
+        search_text=lambda item: item.search_text,
+        copy_text=lambda item: item.name,
+        columns=(
+            Column(key="namespace", title="NAMESPACE", render=lambda item: item.namespace),
+            Column(key="name", title="NAME", render=lambda item: item.name),
+            Column(key="phase", title="PHASE", render=lambda item: item.phase, style=_phase_style),
+            Column(key="ready", title="READY", render=lambda item: item.ready, style=_ready_style),
+            Column(key="restarts", title="RESTARTS", render=lambda item: str(item.restarts)),
+            Column(key="age", title="AGE", render=lambda item: item.age),
+            Column(key="node", title="NODE", render=lambda item: item.node),
+            Column(
+                key="containers",
+                title="CONTAINERS",
+                render=lambda item: ",".join(item.containers),
+                style=lambda _item: "dim",
+            ),
+        ),
+        actions=(
+            ShellAction(client),
+            LogsAction(client),
+            DescribeAction(client),
+            DeleteAction(client),
+        ),
+        polling=PollingConfig(interval_seconds=1.0, timeout_seconds=30.0),
+    )
+
+
+def run_pods_tui(client: K8sPodsClient, namespace: str | None = None) -> None:
+    FuzzySelectorApp(create_pods_selector(client, namespace)).run()

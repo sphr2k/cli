@@ -51,6 +51,7 @@ def run_tui(k: K8s) -> None:
     from textual.widgets import DataTable, Footer, Header, Static
 
     MARK = "✓"
+    SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
     LABELS = {
         "sync": "synced",
         "force": "force-synced",
@@ -154,11 +155,23 @@ def run_tui(k: K8s) -> None:
             if next_row < table.row_count:
                 table.move_cursor(row=next_row)
 
-        def action_refresh(self) -> None:
-            self.apps = self.kube.list_applications()
+        async def action_refresh(self) -> None:
+            self._spin_idx = 0
+            self._spin_timer = self.set_interval(0.1, self._spin_tick)
+            try:
+                apps = await self.run_worker(
+                    lambda: self.kube.list_applications(), thread=True, exclusive=True
+                )
+            finally:
+                self._spin_timer.stop()
+            self.apps = apps
             self.marked.clear()
             self._render()
-            self.notify("refreshed")
+            self._status("✓ refreshed")
+
+        def _spin_tick(self) -> None:
+            self._spin_idx = (self._spin_idx + 1) % len(SPINNER)
+            self.query_one("#status", Static).update(f"{SPINNER[self._spin_idx]} refreshing…")
 
         def action_act(self, kind: str) -> None:
             keys = self._selected_keys()

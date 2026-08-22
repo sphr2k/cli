@@ -1,0 +1,63 @@
+from cyclopts import App
+
+from sphr2k_cli.console import console, die
+from sphr2k_cli.fzf import select_multi
+from sphr2k_cli.kube import K8s
+
+app = App(name="argo", help="Argo CD helper CLI")
+
+
+def match_apps(apps: list[dict], workload: str) -> list[dict]:
+    if not workload:
+        return apps
+    wl = workload.lower()
+    return [a for a in apps if wl in f"{a['namespace']}/{a['name']}".lower()]
+
+
+def _resolve(k: K8s, workload: str) -> list[dict]:
+    apps = k.list_applications()
+    matched = match_apps(apps, workload)
+    if not matched:
+        die("no applications match that workload" if workload else "no applications found")
+    if workload:
+        return matched
+    return select_multi(
+        matched,
+        prompt="argo> ",
+        header="Select applications",
+        fmt=lambda a: f"{a['namespace']}/{a['name']}",
+    )
+
+
+@app.command
+def sync(workload: str = "", force: bool = False) -> None:
+    """Hard refresh + sync matched applications."""
+    k = K8s()
+    for a in _resolve(k, workload):
+        console.print(f"Refreshing and syncing {a['namespace']}/{a['name']} ...")
+        k.sync(a, force=force)
+
+
+@app.command
+def disable_sync(workload: str = "") -> None:
+    """Disable automated sync for matched applications."""
+    k = K8s()
+    for a in _resolve(k, workload):
+        console.print(f"Disabling autosync for {a['namespace']}/{a['name']} ...")
+        k.disable_autosync(a)
+
+
+@app.command
+def scale(action: str) -> None:
+    """Scale Argo CD reconcilers: up | down | status."""
+    k = K8s()
+    if action == "status":
+        dep, sts = k.reconciler_status()
+        console.print(f"applicationset-controller: {dep.spec.replicas}")
+        console.print(f"application-controller: {sts.spec.replicas}")
+        return
+    if action not in ("up", "down"):
+        die("action must be up | down | status")
+    replicas = 1 if action == "up" else 0
+    k.scale_reconcilers(replicas)
+    console.print(f"Scaled Argo CD reconcilers to {replicas}")

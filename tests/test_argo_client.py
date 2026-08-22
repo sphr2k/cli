@@ -51,7 +51,7 @@ def test_parse_application_returns_typed_model() -> None:
     assert item.autosync_enabled is True
     assert item.operation_status == "Sync OK"
     assert item.comment == "render: 12345678"
-    assert item.last_result == "to abcdef1"
+    assert item.last_result == "abcdef1"
     assert item.resource_version == "42"
 
 

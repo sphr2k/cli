@@ -94,9 +94,6 @@ class ForceSyncAction(ArgoAction):
     label = "Force sync"
     refresh_mode = RefreshMode.POLL
 
-    def confirmation(self, items: Sequence[ArgoApplication]) -> str:
-        return f"Force sync {len(items)} application(s)?"
-
     async def execute(self, items: Sequence[ArgoApplication]) -> None:
         def force_sync(item: ArgoApplication) -> None:
             self.client.sync(item, force=True)

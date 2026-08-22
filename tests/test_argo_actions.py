@@ -61,7 +61,8 @@ async def test_sync_and_force_are_distinct_actions() -> None:
         ("sync", "argocd/envoy", False),
         ("sync", "argocd/envoy", True),
     ]
-    assert ForceSyncAction(client).confirmation((item,)) == "Force sync 1 application(s)?"
+    assert SyncAction(client).id != ForceSyncAction(client).id
+    assert ForceSyncAction(client).confirmation((item,)) is None
 
 
 async def test_toggle_autosync_dispatches_per_item_without_kind_switch() -> None:

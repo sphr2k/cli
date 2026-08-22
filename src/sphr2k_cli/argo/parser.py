@@ -45,7 +45,7 @@ def parse_application(item: JsonObject) -> ArgoApplication:
 
     sync_result = _object(operation_state.get("syncResult"))
     result_revision = _string(sync_result.get("revision")) or _string(sync.get("revision"))
-    last_result = f"to {result_revision[:7]}" if result_revision else ""
+    last_result = result_revision[:7] if result_revision else ""
 
     return ArgoApplication(
         namespace=_string(metadata.get("namespace")),

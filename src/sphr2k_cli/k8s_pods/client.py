@@ -4,9 +4,9 @@ from __future__ import annotations
 import os
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import suppress
-from typing import Any, cast
+from typing import Protocol, cast
 
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
@@ -16,6 +16,11 @@ from sphr2k_cli.console import console, die
 
 from .model import Pod
 from .parser import format_age
+
+
+class _LogStream(Protocol):
+    def __iter__(self) -> Iterator[bytes]: ...
+    def read(self) -> bytes: ...
 
 
 class K8sPodsClient:
@@ -87,12 +92,19 @@ class K8sPodsClient:
         shell = self._probe_shell(pod, target_container)
         if shell is None:
             die(
-                f"No viable shell (bash/sh) in {pod.key}"
+                f"could not verify a shell (bash/sh) in {pod.key}"
                 + (f" container {target_container}" if target_container else "")
             )
         self._exec_interactive(pod, target_container, shell)
 
     def _probe_shell(self, pod: Pod, container: str | None) -> str | None:
+        """Probe for a usable shell (bash, then sh) in the pod.
+
+        The probe runs a non-interactive exec with `_preload_content=True` and does
+        not inspect the probed command's exit code, so a missing shell binary may not
+        be perfectly detected; the interactive exec in `_exec_interactive` surfaces
+        such errors at the point of use.
+        """
         # Only an ApiException (pod unreachable / exec rejected) means "try the next
         # shell". Any other exception (network, auth, transport) is a real failure and
         # must surface to the caller rather than being masked as "no viable shell".
@@ -189,7 +201,7 @@ class K8sPodsClient:
         lines are fetched and printed once.
         """
         resp = cast(
-            Any,
+            _LogStream,
             self._with_auth_retry(
                 lambda: self.core.read_namespaced_pod_log(
                     name=pod.name,
@@ -201,14 +213,11 @@ class K8sPodsClient:
                 )
             ),
         )
-        try:
-            if follow:
-                for line in resp:
-                    self._write_log_chunk(line)
-            else:
-                self._write_log_chunk(resp.read())
-        except KeyboardInterrupt:
-            pass
+        if follow:
+            for line in resp:
+                self._write_log_chunk(line)
+        else:
+            self._write_log_chunk(resp.read())
 
     @staticmethod
     def _write_log_chunk(chunk: object) -> None:
@@ -224,60 +233,63 @@ class K8sPodsClient:
 
     def describe_pod(self, pod: Pod) -> None:
         """Print pod details and related events using the Python client."""
-        obj = self._with_auth_retry(lambda: self.core.read_namespaced_pod(pod.name, pod.namespace))
-        self._print_pod(obj)
-        events = self._with_auth_retry(
-            lambda: self.core.list_namespaced_event(
-                pod.namespace,
-                field_selector=f"involvedObject.name={pod.name},involvedObject.kind=Pod",
-            )
+        pod_obj = cast(
+            client.V1Pod,
+            self._with_auth_retry(lambda: self.core.read_namespaced_pod(pod.name, pod.namespace)),
+        )
+        self._print_pod(pod_obj)
+        events = cast(
+            client.CoreV1EventList,
+            self._with_auth_retry(
+                lambda: self.core.list_namespaced_event(
+                    pod.namespace,
+                    field_selector=f"involvedObject.name={pod.name},involvedObject.kind=Pod",
+                )
+            ),
         )
         self._print_events(events)
 
     @staticmethod
-    def _print_pod(obj: object) -> None:
-        meta = getattr(obj, "metadata", None)
-        spec = getattr(obj, "spec", None)
-        status = getattr(obj, "status", None)
-        name = getattr(meta, "name", "") or ""
-        ns = getattr(meta, "namespace", "") or ""
+    def _print_pod(pod: client.V1Pod) -> None:
+        meta = pod.metadata
+        spec = pod.spec
+        status = pod.status
+        name = meta.name or ""
+        ns = meta.namespace or ""
         console.print(f"[bold]Pod:[/bold] {ns}/{name}")
-        console.print(f"  Node:    {getattr(spec, 'node_name', '') or '-'}")
-        console.print(f"  Pod IP:  {getattr(status, 'pod_ip', '') or '-'}")
-        console.print(f"  Phase:   {getattr(status, 'phase', 'Unknown')}")
-        console.print(f"  Labels:  {dict(getattr(meta, 'labels', None) or {})}")
+        console.print(f"  Node:    {spec.node_name or '-'}")
+        console.print(f"  Pod IP:  {status.pod_ip or '-'}")
+        console.print(f"  Phase:   {status.phase or 'Unknown'}")
+        console.print(f"  Labels:  {dict(meta.labels or {})}")
         console.print("[bold]Containers:[/bold]")
-        for c in getattr(spec, "containers", None) or []:
-            cname = getattr(c, "name", "?")
-            console.print(f"  - {cname}  image={getattr(c, 'image', '-')}")
-            for cs in getattr(status, "container_statuses", None) or []:
-                if getattr(cs, "name", None) != cname:
+        for c in spec.containers or []:
+            cname = c.name
+            console.print(f"  - {cname}  image={c.image or '-'}")
+            for cs in status.container_statuses or []:
+                if cs.name != cname:
                     continue
-                console.print(
-                    f"      ready={getattr(cs, 'ready', False)} "
-                    f"restarts={getattr(cs, 'restart_count', 0)}"
-                )
-                state = getattr(cs, "state", None)
+                console.print(f"      ready={cs.ready} restarts={cs.restart_count or 0}")
+                state = cs.state
                 if state is not None:
                     console.print(f"      state={_summarize_state(state)}")
                 break
 
     @staticmethod
-    def _print_events(events: object) -> None:
-        items = getattr(events, "items", None) or []
+    def _print_events(events: client.CoreV1EventList) -> None:
+        items = events.items or []
         if not items:
             return
         console.print("[bold]Events:[/bold]")
         for ev in items:
-            ts = getattr(ev, "last_timestamp", None) or getattr(ev, "event_time", None)
+            ts = ev.last_timestamp or ev.event_time
             stamp = ts.isoformat() if ts else ""
-            etype = getattr(ev, "type", "") or ""
-            reason = getattr(ev, "reason", "") or ""
-            message = getattr(ev, "message", "") or ""
+            etype = ev.type or ""
+            reason = ev.reason or ""
+            message = ev.message or ""
             console.print(f"  {stamp}  {etype}  {reason}: {message}")
 
 
-def _summarize_state(state: object) -> str:
+def _summarize_state(state: client.V1ContainerState) -> str:
     for key in ("running", "waiting", "terminated"):
         sub = getattr(state, key, None)
         if sub is not None:

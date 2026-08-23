@@ -37,3 +37,7 @@ The CLI SHALL implement functionality with native Python libraries and MUST NOT 
 
 - **WHEN** a task could be solved by shelling out to an external CLI
 - **THEN** the implementation uses a Python library instead
+
+#### Exception: System clipboard access
+
+The `fuzzy_selector/textual/clipboard.py` module invokes the platform clipboard command (`pbcopy` on macOS, `xclip`/`wl-copy` on Linux) via `subprocess` because no pure-Python library provides reliable cross-platform system clipboard access. This is a permitted exception to the "No wrapping external CLIs" requirement.

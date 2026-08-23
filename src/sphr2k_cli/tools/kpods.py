@@ -99,6 +99,9 @@ def logs(
                 console.print(f"Tailing logs for {pod.key} ...")
             client.logs(pod, follow=follow)
             successes.append(pod)
+        except KeyboardInterrupt:
+            err_console.print(f"[yellow]Logs for {pod.key} interrupted by user[/yellow]")
+            raise SystemExit(130) from None
         except ApiException as exc:
             msg = _format_api_error(exc)
             err_console.print(f"[red]Failed {operation} for {pod.key}: {msg}[/red]")

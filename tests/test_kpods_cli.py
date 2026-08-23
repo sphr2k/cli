@@ -22,9 +22,15 @@ def pod(namespace: str, name: str) -> Pod:
 
 
 class FakePodsClient:
-    def __init__(self, pods: list[Pod], fail_keys: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        pods: list[Pod],
+        fail_keys: set[str] | None = None,
+        interrupt_keys: set[str] | None = None,
+    ) -> None:
         self._pods = pods
         self.fail_keys = fail_keys or set()
+        self.interrupt_keys = interrupt_keys or set()
         self.delete_calls: list[str] = []
         self.logs_calls: list[str] = []
         self.logs_follow: list[bool | None] = []
@@ -42,6 +48,8 @@ class FakePodsClient:
         self.logs_follow.append(follow)
         if p.key in self.fail_keys:
             raise ApiException(status=500, reason="Internal")
+        if p.key in self.interrupt_keys:
+            raise KeyboardInterrupt
 
 
 def _patch(monkeypatch: pytest.MonkeyPatch, fake: FakePodsClient) -> None:
@@ -186,6 +194,20 @@ def test_kpods_logs_client_failure_propagates() -> None:
     p = pod("default", "fail-pod")
     with pytest.raises(ApiException):
         client.logs(p, follow=True)
+
+
+def test_kpods_logs_interrupt_during_follow_exits_130(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Ctrl-C during follow is reported as interrupted, not success, and exits 130."""
+    pods = [pod("default", "solo")]
+    fake = FakePodsClient(pods, interrupt_keys={"default/solo"})
+    _patch(monkeypatch, fake)
+    from sphr2k_cli.tools.kpods import logs
+
+    with pytest.raises(SystemExit) as exc:
+        logs(workload="solo", yes=False)
+    assert exc.value.code == 130
+    assert len(fake.logs_calls) == 1
+    assert fake.logs_follow == [True]
 
 
 def test_kpods_empty_workload_non_tty_without_yes_fails(monkeypatch: pytest.MonkeyPatch) -> None:

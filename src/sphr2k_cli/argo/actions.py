@@ -4,20 +4,28 @@ import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from sphr2k_cli.fuzzy_selector import CompletionProbe, RefreshMode, SelectionAction
+from sphr2k_cli.fuzzy_selector import (
+    CompletionProbe,
+    ProbeResult,
+    ProbeState,
+    RefreshMode,
+    SelectionAction,
+)
 
 from .client import ArgoClient
 from .model import ArgoApplication
 
 
 @dataclass(slots=True)
-class SyncCompletionProbe(CompletionProbe[ArgoApplication]):
+class SyncCompletionProbe:
+    """Conforms to the ``CompletionProbe`` Protocol structurally (PEP 544); no base class."""
+
     initial_started_at: str
     seen_new_operation: bool = False
 
-    def complete(self, current: ArgoApplication | None) -> bool:
+    def probe(self, current: ArgoApplication | None) -> ProbeResult:
         if current is None:
-            return True
+            return ProbeResult(ProbeState.SUCCEEDED, "application disappeared")
 
         if current.operation in {"Running", "Terminating"}:
             if (
@@ -25,10 +33,12 @@ class SyncCompletionProbe(CompletionProbe[ArgoApplication]):
                 or current.operation_started_at != self.initial_started_at
             ):
                 self.seen_new_operation = True
-            return False
+            return ProbeResult(ProbeState.PENDING)
 
         if not self.initial_started_at and not current.operation_started_at:
-            return current.settled
+            if current.settled:
+                return ProbeResult(ProbeState.SUCCEEDED)
+            return ProbeResult(ProbeState.PENDING)
 
         if not self.seen_new_operation:
             if (
@@ -37,25 +47,33 @@ class SyncCompletionProbe(CompletionProbe[ArgoApplication]):
             ):
                 self.seen_new_operation = True
             else:
-                return False
+                return ProbeResult(ProbeState.PENDING)
 
-        return current.settled
+        if current.settled:
+            return ProbeResult(ProbeState.SUCCEEDED)
+        if current.operation in {"Failed", "Error"}:
+            return ProbeResult(ProbeState.FAILED, f"operation {current.operation}")
+        return ProbeResult(ProbeState.PENDING)
 
 
 @dataclass(frozen=True, slots=True)
-class RefreshCompletionProbe(CompletionProbe[ArgoApplication]):
+class RefreshCompletionProbe:
+    """Conforms to the ``CompletionProbe`` Protocol structurally (PEP 544); no base class."""
+
     initial_resource_version: str
 
-    def complete(self, current: ArgoApplication | None) -> bool:
+    def probe(self, current: ArgoApplication | None) -> ProbeResult:
         if current is None:
-            return True
+            return ProbeResult(ProbeState.SUCCEEDED, "application disappeared")
         if (
             self.initial_resource_version
             and current.resource_version
             and current.resource_version != self.initial_resource_version
         ):
-            return True
-        return current.sync == "Synced"
+            return ProbeResult(ProbeState.SUCCEEDED)
+        if current.sync == "Synced":
+            return ProbeResult(ProbeState.SUCCEEDED)
+        return ProbeResult(ProbeState.PENDING)
 
 
 class ArgoAction(SelectionAction[ArgoApplication]):

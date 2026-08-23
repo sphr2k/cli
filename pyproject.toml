@@ -28,6 +28,8 @@ asyncio_mode = "auto"
 [tool.ruff]
 target-version = "py314"
 line-length = 100
+# OpenSpec planning docs contain illustrative Python blocks that are not project code.
+extend-exclude = ["openspec"]
 
 [tool.ruff.lint]
 select = ["B", "E4", "E7", "E9", "F", "I", "RUF", "SIM", "UP"]
@@ -40,6 +42,7 @@ include = [
     "src/sphr2k_cli/fuzzy_selector",
     "src/sphr2k_cli/argo",
     "src/sphr2k_cli/k8s_pods",
+    "src/sphr2k_cli/kube.py",
     "src/sphr2k_cli/tools/argo.py",
     "src/sphr2k_cli/tools/kpods.py",
     "src/sphr2k_cli/cli_helpers.py",

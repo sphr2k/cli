@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import ClassVar, Protocol
+from typing import ClassVar, Protocol, Self
 
 
 class RefreshMode(Enum):
@@ -27,6 +27,17 @@ class Cell:
     style: str | None = None
 
 
+class Sortable(Protocol):
+    """A value orderable with ``<`` — the requirement for column sort keys.
+
+    ``str``, ``int``, ``float``, and ``datetime`` all conform. The value
+    returned by ``Column.sort_key`` must be comparable with ``<``; mixing
+    incomparable types raises ``TypeError`` from ``sorted`` at runtime.
+    """
+
+    def __lt__(self, other: Self, /) -> bool: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Column[T]:
     key: str
@@ -35,6 +46,9 @@ class Column[T]:
     style: Callable[[T], str | None] | None = None
     width: int | None = None
     sortable: bool = True
+    # Display-independent sort projection (e.g. int, datetime, str). When
+    # omitted, sorting uses the case-insensitive rendered text.
+    sort_key: Callable[[T], Sortable] | None = None
 
     def cell(self, item: T) -> Cell:
         style = self.style(item) if self.style is not None else None
@@ -45,12 +59,54 @@ class ItemSource[T](Protocol):
     async def load(self) -> Sequence[T]: ...
 
 
-class CompletionProbe[T](ABC):
-    @abstractmethod
-    def complete(self, current: T | None) -> bool: ...
+class ProbeState(Enum):
+    """Terminal/pending outcomes of a completion probe evaluation.
+
+    - ``PENDING``: the operation is still in progress; keep polling.
+    - ``SUCCEEDED``: the operation reached its desired end state.
+    - ``FAILED``: the operation reached a terminal error state (not retried).
+    """
+
+    PENDING = auto()
+    SUCCEEDED = auto()
+    FAILED = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeResult:
+    """The outcome of one completion probe evaluation.
+
+    ``message`` is an optional human-readable detail (e.g. "item removed",
+    "task failed") that consumers may surface.
+    """
+
+    state: ProbeState
+    message: str | None = None
+
+
+class CompletionProbe[T](Protocol):
+    """A polling completion probe (structural typing, PEP 544).
+
+    Implement ``probe`` on any class WITHOUT inheriting from this one — the
+    framework checks the shape, not the base class. This is a single-method
+    interface with no shared behavior, so a ``Protocol`` is the idiomatic
+    choice (design note D6). Contrast with :class:`SelectionAction`, which
+    stays an ABC because it provides default method implementations.
+    """
+
+    def probe(self, current: T | None) -> ProbeResult: ...
 
 
 class SelectionAction[T](ABC):
+    """A user-invokable action on selected items.
+
+    Retained as an ABC (not a Protocol) because it provides genuinely useful
+    shared behavior — ``confirmation()`` and ``completion_probe()`` both default
+    to ``None`` — plus a controlled class-attribute contract (``id``, ``key``,
+    ``label``, ``refresh_mode``). A Protocol cannot supply those defaults, so
+    converting would push boilerplate into every consumer (design note D6).
+    """
+
     id: ClassVar[str]
     key: ClassVar[str]
     label: ClassVar[str]
@@ -114,11 +170,19 @@ class PollEvent:
     action_id: str
     attempt: int
     pending: int
-    completed: int
+    succeeded: int = 0
+    failed: int = 0
     timed_out: bool = False
 
 
 class SelectorHooks[T]:
+    """Optional lifecycle hooks. Subclass and override only what you need.
+
+    Every method is a no-op by default, so consumers inherit and override a
+    subset. This "base class with defaults" pattern is more ergonomic than a
+    Protocol here (a Protocol would force consumers to implement every hook).
+    """
+
     async def before_refresh(self, event: RefreshEvent[T]) -> None:
         return None
 
@@ -158,6 +222,7 @@ class SelectorConfig[T, K: Hashable]:
     multi_select: bool = True
     mark_glyph: str = "*"
     done_glyph: str = "✓"
+    failed_glyph: str = "✗"
     timeout_glyph: str = "!"
     spinner: str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
     help_lines: tuple[str, ...] = ()

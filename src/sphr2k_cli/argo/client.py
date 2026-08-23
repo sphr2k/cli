@@ -1,19 +1,15 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownLambdaType=false, reportUnknownMemberType=false, reportUnknownVariableType=false
 from __future__ import annotations
 
 import contextlib
 import datetime
 import os
-from collections.abc import Callable
+from collections.abc import Mapping
 from typing import cast
 
-from kubernetes import client, config
-from kubernetes.client.exceptions import ApiException
-
-from sphr2k_cli.console import die
+from sphr2k_cli.kube import KubeApiError, KubeSession
 
 from .model import ArgoApplication
-from .parser import JsonObject, parse_application_list
+from .parser import parse_application_list
 
 GROUP = "argoproj.io"
 VERSION = "v1alpha1"
@@ -21,58 +17,24 @@ PLURAL = "applications"
 
 
 class ArgoClient:
-    custom: client.CustomObjectsApi
-    apps: client.AppsV1Api
-    core: client.CoreV1Api
-
     def __init__(self) -> None:
-        self._load_config()
-
-    def _load_config(self) -> None:
-        try:
-            context = os.environ.get("KUBE_CONTEXT")
-            config.load_kube_config(context=context)
-        except Exception as error:  # pragma: no cover - requires real kubeconfig
-            die(f"failed to load kubeconfig: {error}")
-        self.custom = client.CustomObjectsApi()
-        self.apps = client.AppsV1Api()
-        self.core = client.CoreV1Api()
-
-    def _with_auth_retry[R](self, operation: Callable[[], R]) -> R:
-        try:
-            return operation()
-        except ApiException as error:
-            if error.status != 401:
-                raise
-            self._load_config()
-            return operation()
+        self.session = KubeSession()
 
     def list_applications(self, namespace: str | None = None) -> list[ArgoApplication]:
         if namespace is None:
-            raw = self._with_auth_retry(
-                lambda: self.custom.list_cluster_custom_object(GROUP, VERSION, PLURAL)
-            )
+            raw = self.session.list_cluster_custom_object(GROUP, VERSION, PLURAL)
         else:
-            raw = self._with_auth_retry(
-                lambda: self.custom.list_namespaced_custom_object(
-                    GROUP,
-                    VERSION,
-                    namespace,
-                    PLURAL,
-                )
-            )
-        return parse_application_list(cast(JsonObject, raw))
+            raw = self.session.list_namespaced_custom_object(GROUP, VERSION, namespace, PLURAL)
+        return parse_application_list(raw)
 
     def _patch(self, app: ArgoApplication, body: object) -> None:
-        self._with_auth_retry(
-            lambda: self.custom.patch_namespaced_custom_object(
-                group=GROUP,
-                version=VERSION,
-                namespace=app.namespace,
-                plural=PLURAL,
-                name=app.name,
-                body=body,
-            )
+        self.session.patch_namespaced_custom_object(
+            group=GROUP,
+            version=VERSION,
+            namespace=app.namespace,
+            plural=PLURAL,
+            name=app.name,
+            body=body,
         )
 
     def annotate_refresh(self, app: ArgoApplication) -> None:
@@ -83,7 +45,7 @@ class ArgoClient:
 
     def sync(self, app: ArgoApplication, *, force: bool = False) -> None:
         if force:
-            with contextlib.suppress(ApiException):
+            with contextlib.suppress(KubeApiError):
                 self._patch(app, [{"op": "remove", "path": "/operation"}])
         self.annotate_refresh(app)
         self._patch(
@@ -130,31 +92,19 @@ class ArgoClient:
 
     def scale_reconcilers(self, replicas: int) -> None:
         body = {"spec": {"replicas": replicas}}
-        self._with_auth_retry(
-            lambda: self.apps.patch_namespaced_deployment(
-                "argocd-applicationset-controller",
-                "argocd",
-                body,
-            )
-        )
-        self._with_auth_retry(
-            lambda: self.apps.patch_namespaced_stateful_set(
-                "argocd-application-controller",
-                "argocd",
-                body,
-            )
-        )
+        self.session.patch_namespaced_deployment("argocd-applicationset-controller", "argocd", body)
+        self.session.patch_namespaced_stateful_set("argocd-application-controller", "argocd", body)
 
     def reconciler_pod_names(self) -> dict[str, list[str]]:
-        pod_list = cast(
-            client.V1PodList,
-            self._with_auth_retry(lambda: self.core.list_namespaced_pod("argocd")),
-        )
-        names = [
-            pod.metadata.name
-            for pod in (pod_list.items or [])
-            if pod.metadata is not None and pod.metadata.name is not None
-        ]
+        names: list[str] = []
+        for item in self.session.list_pods("argocd"):
+            metadata = item.get("metadata")
+            if isinstance(metadata, Mapping):
+                # The adapter normalizes to the API shape; narrow the type params.
+                meta = cast("Mapping[str, object]", metadata)
+                name = meta.get("name")
+                if isinstance(name, str) and name:
+                    names.append(name)
         return {
             "application-controller": [
                 name for name in names if name.startswith("argocd-application-controller-")

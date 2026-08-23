@@ -1,40 +1,42 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownLambdaType=false, reportUnknownMemberType=false, reportUnknownVariableType=false
 from __future__ import annotations
 
 import sys
 from typing import Annotated
 
 from cyclopts import App, Parameter
-from kubernetes.client.exceptions import ApiException
 
 from sphr2k_cli.cli_helpers import (
     confirm_many as _confirm_many,
 )
-from sphr2k_cli.cli_helpers import (
-    format_api_error as _format_api_error,
-)
 from sphr2k_cli.cli_helpers import handle_results as _handle_results
 from sphr2k_cli.cli_helpers import print_dry_run as _print_dry_run
 from sphr2k_cli.console import console, die, err_console
-from sphr2k_cli.k8s_pods import run_pods_tui
-from sphr2k_cli.k8s_pods.client import K8sPodsClient
+from sphr2k_cli.k8s_pods import PodClient, PodSession, run_pods_tui
 from sphr2k_cli.k8s_pods.model import Pod
+from sphr2k_cli.kube import KubeApiError, KubeConfigError
 
 app = App(name="kpods", help="Kubernetes pod helper - fuzzy selector for pods")
+
+
+def _pods_client() -> PodClient:
+    try:
+        return PodClient()
+    except KubeConfigError as error:
+        die(str(error))
 
 
 def tui(namespace: str | None = None) -> None:
     """Open the interactive pod selector."""
     if not sys.stdout.isatty():
         die("interactive mode requires a TTY; pass a workload or use a subcommand")
-    run_pods_tui(K8sPodsClient(), namespace)
+    run_pods_tui(_pods_client(), PodSession(), namespace)
 
 
 app.default_command = tui
 
 
 def _resolve(
-    client: K8sPodsClient, workload: str, namespace: str | None, *, yes: bool = False
+    client: PodClient, workload: str, namespace: str | None, *, yes: bool = False
 ) -> tuple[Pod, ...]:
     from sphr2k_cli.fuzzy_selector import select_many
 
@@ -79,7 +81,7 @@ def logs(
     is required even for multi-target matches.
     """
     _ = yes  # suppress unused warning, kept for CLI compat
-    client = K8sPodsClient()
+    client = _pods_client()
     targets = _resolve(client, workload, namespace, yes=yes)
     if not targets:
         die("no pods selected")
@@ -91,20 +93,20 @@ def logs(
     failures: list[tuple[Pod, Exception]] = []
     successes: list[Pod] = []
     follow = len(targets) == 1
+    session = PodSession()
     for pod in targets:
         try:
             if len(targets) > 1:
                 console.print(f"[bold]--- logs for {pod.key} ---[/bold]")
             else:
                 console.print(f"Tailing logs for {pod.key} ...")
-            client.logs(pod, follow=follow)
+            session.logs(pod, follow=follow)
             successes.append(pod)
         except KeyboardInterrupt:
             err_console.print(f"[yellow]Logs for {pod.key} interrupted by user[/yellow]")
             raise SystemExit(130) from None
-        except ApiException as exc:
-            msg = _format_api_error(exc)
-            err_console.print(f"[red]Failed {operation} for {pod.key}: {msg}[/red]")
+        except KubeApiError as exc:
+            err_console.print(f"[red]Failed {operation} for {pod.key}: {exc}[/red]")
             err_console.print(
                 "  Hint: check kube context ($KUBE_CONTEXT), namespace, and permissions."
             )
@@ -126,7 +128,7 @@ def delete(
 
     Use --yes to skip confirmation for multi-target matches, --dry-run to show planned targets.
     """
-    client = K8sPodsClient()
+    client = _pods_client()
     targets = _resolve(client, workload, namespace, yes=yes)
     if not targets:
         die("no pods selected")
@@ -146,9 +148,8 @@ def delete(
             console.print(f"Deleting {pod.key} ...")
             client.delete_pod(pod)
             successes.append(pod)
-        except ApiException as exc:
-            msg = _format_api_error(exc)
-            err_console.print(f"[red]Failed {operation} for {pod.key}: {msg}[/red]")
+        except KubeApiError as exc:
+            err_console.print(f"[red]Failed {operation} for {pod.key}: {exc}[/red]")
             err_console.print(
                 "  Hint: check kube context ($KUBE_CONTEXT), namespace, and permissions."
             )

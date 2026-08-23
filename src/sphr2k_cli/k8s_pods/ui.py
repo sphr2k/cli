@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 
+from sphr2k_cli.console import die
 from sphr2k_cli.fuzzy_selector import (
     AcceptBinding,
     Column,
@@ -11,8 +12,9 @@ from sphr2k_cli.fuzzy_selector import (
 )
 
 from .actions import DeleteAction, DescribeAction, LogsAction
-from .client import K8sPodsClient
-from .model import Pod
+from .client import PodClient
+from .model import NoViableShellError, Pod
+from .session import PodSession
 from .source import PodsSource
 
 
@@ -38,7 +40,7 @@ def _ready_style(item: Pod) -> str | None:
 
 
 def create_pods_selector(
-    client: K8sPodsClient, namespace: str | None = None
+    client: PodClient, session: PodSession, namespace: str | None = None
 ) -> SelectorConfig[Pod, str]:
     return SelectorConfig(
         title="kpods",
@@ -63,7 +65,7 @@ def create_pods_selector(
             ),
         ),
         actions=(
-            LogsAction(client),
+            LogsAction(session),
             DescribeAction(client),
             DeleteAction(client),
         ),
@@ -73,8 +75,8 @@ def create_pods_selector(
     )
 
 
-def run_pods_tui(client: K8sPodsClient, namespace: str | None = None) -> None:
-    result = FuzzySelectorApp(create_pods_selector(client, namespace)).run()
+def run_pods_tui(client: PodClient, session: PodSession, namespace: str | None = None) -> None:
+    result = FuzzySelectorApp(create_pods_selector(client, session, namespace)).run()
     if result:
         pod = result[0]
         # handle container selection for multi-container pods
@@ -84,4 +86,7 @@ def run_pods_tui(client: K8sPodsClient, namespace: str | None = None) -> None:
             # to keep it simple and match original kpodshell's fzf for containers,
             # we default to first - the shell probe will try bash/sh
             pass
-        client.exec_shell(pod, container)
+        try:
+            session.exec_shell(pod, container)
+        except NoViableShellError as error:
+            die(str(error))

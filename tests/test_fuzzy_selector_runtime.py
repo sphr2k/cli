@@ -12,6 +12,8 @@ from sphr2k_cli.fuzzy_selector import (
     CompletionProbe,
     PollEvent,
     PollingConfig,
+    ProbeResult,
+    ProbeState,
     RefreshEvent,
     RefreshMode,
     RefreshReason,
@@ -43,8 +45,10 @@ class QueueSource:
 
 
 class DoneProbe(CompletionProbe[Item]):
-    def complete(self, current: Item | None) -> bool:
-        return current is None or current.status == "done"
+    def probe(self, current: Item | None) -> ProbeResult:
+        if current is None or current.status == "done":
+            return ProbeResult(ProbeState.SUCCEEDED)
+        return ProbeResult(ProbeState.PENDING)
 
 
 class CompleteAction(SelectionAction[Item]):
@@ -58,6 +62,32 @@ class CompleteAction(SelectionAction[Item]):
 
     def completion_probe(self, item: Item) -> CompletionProbe[Item]:
         return DoneProbe()
+
+
+class OutcomeProbe(CompletionProbe[Item]):
+    """Maps item status to outcomes: done -> SUCCEEDED, failed -> FAILED."""
+
+    def probe(self, current: Item | None) -> ProbeResult:
+        if current is None:
+            return ProbeResult(ProbeState.SUCCEEDED, "item disappeared")
+        if current.status == "done":
+            return ProbeResult(ProbeState.SUCCEEDED)
+        if current.status == "failed":
+            return ProbeResult(ProbeState.FAILED, "item failed")
+        return ProbeResult(ProbeState.PENDING)
+
+
+class OutcomeAction(SelectionAction[Item]):
+    id = "outcome"
+    key = "o"
+    label = "Outcome"
+    refresh_mode = RefreshMode.POLL
+
+    async def execute(self, items: Sequence[Item]) -> None:
+        return None
+
+    def completion_probe(self, item: Item) -> CompletionProbe[Item]:
+        return OutcomeProbe()
 
 
 class BlockingAction(SelectionAction[Item]):
@@ -165,6 +195,129 @@ async def test_filter_sort_and_selection_are_domain_state() -> None:
     assert runtime.selected_items("b") == (items[1],)
 
 
+async def test_default_sort_is_case_insensitive_rendered_text() -> None:
+    items = (Item("a", "Beta"), Item("b", "alpha"), Item("c", "ALPHA"))
+    config = SelectorConfig(
+        title="test",
+        source=StaticSource(items),
+        key=lambda item: item.key,
+        search_text=lambda item: item.name,
+        copy_text=lambda item: item.name,
+        columns=(Column(key="name", title="NAME", render=lambda item: item.name),),
+    )
+    runtime = SelectorRuntime(config)
+    await runtime.load(RefreshReason.INITIAL)
+
+    runtime.toggle_sort("name")
+    # casefold: "alpha" == "ALPHA" < "beta"; stable sort keeps "alpha" before "ALPHA"
+    assert [item.key for item in runtime.visible_items()] == ["b", "c", "a"]
+
+
+def numeric_config() -> SelectorConfig[Item, str]:
+    items = (Item("a", "2"), Item("b", "10"), Item("c", "3"))
+    return SelectorConfig(
+        title="test",
+        source=StaticSource(items),
+        key=lambda item: item.key,
+        search_text=lambda item: item.name,
+        copy_text=lambda item: item.name,
+        columns=(
+            Column(
+                key="num",
+                title="NUM",
+                render=lambda item: item.name,
+                sort_key=lambda item: int(item.name),
+            ),
+        ),
+    )
+
+
+async def test_explicit_sort_key_orders_numerically() -> None:
+    runtime = SelectorRuntime(numeric_config())
+    await runtime.load(RefreshReason.INITIAL)
+
+    runtime.toggle_sort("num")
+    assert [item.key for item in runtime.visible_items()] == ["a", "c", "b"]  # 2, 3, 10
+
+    runtime.toggle_sort("num")
+    assert [item.key for item in runtime.visible_items()] == ["b", "c", "a"]  # reversed
+
+
+async def test_sort_key_with_non_string_values() -> None:
+    import datetime
+
+    @dataclass(frozen=True, slots=True)
+    class Dated:
+        key: str
+        created: datetime.datetime
+
+    items = (
+        Dated("old", datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)),
+        Dated("new", datetime.datetime(2026, 6, 1, tzinfo=datetime.UTC)),
+        Dated("mid", datetime.datetime(2026, 3, 1, tzinfo=datetime.UTC)),
+    )
+    config = SelectorConfig(
+        title="dated",
+        source=StaticSource(items),
+        key=lambda item: item.key,
+        search_text=lambda item: item.key,
+        copy_text=lambda item: item.key,
+        columns=(
+            Column(
+                key="created",
+                title="CREATED",
+                render=lambda item: item.created.isoformat(),
+                sort_key=lambda item: item.created,
+            ),
+        ),
+    )
+    runtime = SelectorRuntime(config)
+    await runtime.load(RefreshReason.INITIAL)
+
+    runtime.toggle_sort("created")
+    assert [item.key for item in runtime.visible_items()] == ["old", "mid", "new"]
+
+
+async def test_non_sortable_column_ignores_sort_key() -> None:
+    items = (Item("a", "2"), Item("b", "10"))
+    config = SelectorConfig(
+        title="test",
+        source=StaticSource(items),
+        key=lambda item: item.key,
+        search_text=lambda item: item.name,
+        copy_text=lambda item: item.name,
+        columns=(
+            Column(
+                key="num",
+                title="NUM",
+                render=lambda item: item.name,
+                sortable=False,
+                sort_key=lambda item: int(item.name),
+            ),
+        ),
+    )
+    runtime = SelectorRuntime(config)
+    await runtime.load(RefreshReason.INITIAL)
+    runtime.toggle_sort("num")
+    assert runtime.state.sort_column is None
+    assert runtime.visible_items() == items
+
+
+async def test_sorting_preserved_across_refresh() -> None:
+    first = (Item("b", "beta"), Item("a", "alpha"))
+    second = (Item("c", "gamma"), Item("b", "beta"), Item("a", "alpha"))
+    runtime = SelectorRuntime(config_for(QueueSource((first, second))))
+    await runtime.load(RefreshReason.INITIAL)
+
+    runtime.toggle_sort("name")
+    assert [item.key for item in runtime.visible_items()] == ["a", "b"]
+
+    await runtime.load(RefreshReason.USER)
+    assert runtime.state.sort_column == "name"
+    assert runtime.state.sort_reverse is False
+    assert [item.key for item in runtime.visible_items()] == ["a", "b", "c"]
+
+
 async def test_polling_action_uses_completion_probe_and_hooks() -> None:
     initial = Item("app", "application", "idle")
     running = Item("app", "application", "running")
@@ -179,10 +332,13 @@ async def test_polling_action_uses_completion_probe_and_hooks() -> None:
     assert updates
     assert runtime.state.items == (done,)
     assert runtime.state.done == {"app"}
+    assert runtime.state.failed == set()
     assert runtime.state.pending == set()
     assert runtime.state.timed_out == set()
+    assert runtime.state.status == "✓ Complete: complete"
     assert [event.attempt for event in hooks.polls] == [1, 2]
-    assert hooks.polls[-1].completed == 1
+    assert hooks.polls[-1].succeeded == 1
+    assert hooks.polls[-1].failed == 0
     assert hooks.timeouts == []
     assert hooks.lifecycle == [
         "before_refresh:INITIAL",
@@ -220,12 +376,112 @@ async def test_poll_timeout_is_not_success() -> None:
 
     assert updates[-1].name == "COMPLETED"
     assert runtime.state.done == set()
+    assert runtime.state.failed == set()
     assert runtime.state.timed_out == {"app"}
     assert runtime.state.pending == set()
     assert runtime.state.busy is False
-    assert runtime.state.status == "poll timed out"
+    assert runtime.state.status == "Complete: 1 timed out"
     assert len(hooks.timeouts) == 1
     assert hooks.timeouts[0].timed_out is True
+
+
+async def test_poll_reports_success_and_failure_counts() -> None:
+    ok = Item("ok", "ok-app", "done")
+    bad = Item("bad", "bad-app", "failed")
+    source = QueueSource(((ok, bad),))
+    hooks = HookRecorder()
+    runtime = SelectorRuntime(config_for(source, actions=(OutcomeAction(),), hooks=hooks))
+    await runtime.load(RefreshReason.INITIAL)
+
+    _ = [update async for update in runtime.run_action("outcome", runtime.state.items)]
+
+    assert runtime.state.done == {"ok"}
+    assert runtime.state.failed == {"bad"}
+    assert runtime.state.pending == set()
+    assert runtime.state.timed_out == set()
+    assert runtime.state.status == "Outcome: 1 failed"
+    assert len(hooks.polls) == 1
+    assert hooks.polls[0].succeeded == 1
+    assert hooks.polls[0].failed == 1
+    assert hooks.polls[0].pending == 0
+    assert hooks.timeouts == []
+
+
+async def test_failed_and_timed_out_states_are_distinct() -> None:
+    bad = Item("bad", "bad-app", "failed")
+    stuck = Item("stuck", "stuck-app", "running")
+    source = QueueSource(((bad, stuck),))
+    hooks = HookRecorder()
+    runtime = SelectorRuntime(
+        SelectorConfig(
+            title="test",
+            source=source,
+            key=lambda value: value.key,
+            search_text=lambda value: value.name,
+            copy_text=lambda value: value.name,
+            columns=(Column(key="name", title="NAME", render=lambda value: value.name),),
+            actions=(OutcomeAction(),),
+            hooks=hooks,
+            polling=PollingConfig(interval_seconds=0.001, timeout_seconds=0.003),
+        )
+    )
+    await runtime.load(RefreshReason.INITIAL)
+
+    _ = [update async for update in runtime.run_action("outcome", runtime.state.items)]
+
+    assert runtime.state.failed == {"bad"}
+    assert runtime.state.timed_out == {"stuck"}
+    assert runtime.state.done == set()
+    assert runtime.state.pending == set()
+    assert runtime.state.status == "Outcome: 1 failed, 1 timed out"
+    assert len(hooks.timeouts) == 1
+    assert hooks.timeouts[0].timed_out is True
+
+
+class StructuralProbe:
+    """No base class — conforms to ``CompletionProbe[Item]`` structurally (PEP 544)."""
+
+    def probe(self, current: Item | None) -> ProbeResult:
+        if current is None or current.status == "done":
+            return ProbeResult(ProbeState.SUCCEEDED)
+        return ProbeResult(ProbeState.PENDING)
+
+
+class StructuralAction(SelectionAction[Item]):
+    id = "structural"
+    key = "s"
+    label = "Structural"
+    refresh_mode = RefreshMode.POLL
+
+    async def execute(self, items: Sequence[Item]) -> None:
+        return None
+
+    def completion_probe(self, item: Item) -> CompletionProbe[Item]:
+        return StructuralProbe()
+
+
+async def test_probe_uses_structural_typing_without_inheritance() -> None:
+    # A probe that does NOT inherit from CompletionProbe must be accepted by the
+    # runtime (PEP 544 structural typing; design note D6).
+    item = Item("app", "application", "done")
+    runtime = SelectorRuntime(config_for(StaticSource((item,)), actions=(StructuralAction(),)))
+    await runtime.load(RefreshReason.INITIAL)
+
+    _ = [update async for update in runtime.run_action("structural", (item,))]
+
+    assert runtime.state.done == {"app"}
+
+
+def test_selection_action_is_retained_as_abc() -> None:
+    # SelectionAction stays an ABC (design note D6): a subclass that does not
+    # implement execute() cannot be instantiated.
+    class Incomplete(SelectionAction[Item]):
+        id = "incomplete"
+        key = "x"
+        label = "Incomplete"
+
+    with pytest.raises(TypeError):
+        Incomplete()
 
 
 async def test_missing_item_uses_probe_semantics() -> None:

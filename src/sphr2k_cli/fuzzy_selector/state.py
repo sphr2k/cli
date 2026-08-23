@@ -13,6 +13,7 @@ class SelectorState[T, K: Hashable]:
     sort_reverse: bool = False
     pending: set[K] = field(default_factory=lambda: set[K]())
     done: set[K] = field(default_factory=lambda: set[K]())
+    failed: set[K] = field(default_factory=lambda: set[K]())
     timed_out: set[K] = field(default_factory=lambda: set[K]())
     busy: bool = False
     status: str = ""
@@ -30,4 +31,5 @@ class SelectorState[T, K: Hashable]:
 
     def clear_activity(self) -> None:
         self.done.clear()
+        self.failed.clear()
         self.timed_out.clear()

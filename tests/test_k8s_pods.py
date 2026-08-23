@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from sphr2k_cli.fuzzy_selector import ProbeState
 from sphr2k_cli.k8s_pods.actions import DeleteAction
-from sphr2k_cli.k8s_pods.client import K8sPodsClient
+from sphr2k_cli.k8s_pods.client import PodClient
 from sphr2k_cli.k8s_pods.model import Pod
-from sphr2k_cli.k8s_pods.parser import parse_pod
+from sphr2k_cli.k8s_pods.parser import parse_pod, parse_pod_details
 
 
 def pod(name: str = "test-pod", namespace: str = "default") -> Pod:
@@ -56,7 +57,66 @@ def test_parse_pod_maps_fields() -> None:
     assert item.containers == ("app", "sidecar")
 
 
+def test_parse_pod_details_maps_fields() -> None:
+    pod_dict = {
+        "metadata": {"namespace": "default", "name": "p", "labels": {"app": "x"}},
+        "spec": {
+            "nodeName": "node-1",
+            "containers": [{"name": "app", "image": "img:1"}],
+        },
+        "status": {
+            "podIP": "10.0.0.1",
+            "phase": "Running",
+            "containerStatuses": [
+                {
+                    "name": "app",
+                    "ready": True,
+                    "restartCount": 2,
+                    "state": {"running": {"startedAt": "2026-08-22T10:00:00Z"}},
+                }
+            ],
+        },
+    }
+    events = [
+        {
+            "lastTimestamp": "2026-08-22T10:00:00Z",
+            "type": "Normal",
+            "reason": "Pulled",
+            "message": "pulled image",
+        }
+    ]
+    details = parse_pod_details(pod_dict, events)
+    assert details.namespace == "default"
+    assert details.name == "p"
+    assert details.node == "node-1"
+    assert details.pod_ip == "10.0.0.1"
+    assert details.phase == "Running"
+    assert details.labels == {"app": "x"}
+    assert details.containers[0].name == "app"
+    assert details.containers[0].ready is True
+    assert details.containers[0].restarts == 2
+    assert details.containers[0].state == "running since 2026-08-22T10:00:00Z"
+    assert details.events[0].reason == "Pulled"
+    assert details.events[0].message == "pulled image"
+
+
+def test_parse_pod_details_without_state_or_events() -> None:
+    pod_dict = {
+        "metadata": {"namespace": "default", "name": "p"},
+        "spec": {"containers": [{"name": "app"}]},
+        "status": {"containerStatuses": [{"name": "app", "ready": False}]},
+    }
+    details = parse_pod_details(pod_dict, [])
+    assert details.phase == "Unknown"
+    assert details.node == ""
+    assert details.containers[0].state is None
+    assert details.containers[0].image == "-"
+    assert details.events == ()
+
+
 def test_delete_probe_completes_when_gone() -> None:
-    probe = DeleteAction(K8sPodsClient.__new__(K8sPodsClient)).completion_probe(pod())
-    assert probe.complete(None) is True
-    assert probe.complete(pod()) is False
+    probe = DeleteAction(PodClient.__new__(PodClient)).completion_probe(pod())
+    result = probe.probe(None)
+    assert result.state is ProbeState.SUCCEEDED
+    assert "deleted" in (result.message or "")
+    assert probe.probe(pod()).state is ProbeState.PENDING

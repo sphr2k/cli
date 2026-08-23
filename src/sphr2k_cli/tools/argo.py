@@ -1,4 +1,3 @@
-# pyright: reportUnknownMemberType=false, reportUnknownArgumentType=false
 from __future__ import annotations
 
 import sys
@@ -6,24 +5,30 @@ from collections.abc import Sequence
 from typing import Annotated
 
 from cyclopts import App, Parameter
-from kubernetes.client.exceptions import ApiException
 
 from sphr2k_cli.argo import ArgoApplication, ArgoClient, run_argo_tui
 from sphr2k_cli.cli_helpers import confirm_many as _confirm_many
-from sphr2k_cli.cli_helpers import format_api_error as _format_api_error
 from sphr2k_cli.cli_helpers import handle_results as _handle_results
 from sphr2k_cli.cli_helpers import print_dry_run as _print_dry_run
 from sphr2k_cli.console import console, die, err_console
 from sphr2k_cli.fuzzy_selector import select_many
+from sphr2k_cli.kube import KubeApiError, KubeConfigError
 
 app = App(name="argo", help="Argo CD helper CLI")
+
+
+def _argo_client() -> ArgoClient:
+    try:
+        return ArgoClient()
+    except KubeConfigError as error:
+        die(str(error))
 
 
 def tui() -> None:
     """Open the interactive Argo application selector."""
     if not sys.stdout.isatty():
         die("interactive mode requires a TTY; pass a WORKLOAD or use a subcommand")
-    run_argo_tui(ArgoClient())
+    run_argo_tui(_argo_client())
 
 
 app.default_command = tui
@@ -101,7 +106,7 @@ def sync(
     WORKLOAD is a case-insensitive substring of namespace/name. Use --yes to skip
     confirmation for multi-target matches, --dry-run to show planned targets.
     """
-    client = ArgoClient()
+    client = _argo_client()
     targets = _resolve(client, workload, yes=yes)
     if not targets:
         die("no applications selected")
@@ -119,9 +124,8 @@ def sync(
             console.print(f"Refreshing and syncing {application.key} ...")
             client.sync(application, force=force)
             successes.append(application)
-        except ApiException as exc:
-            msg = _format_api_error(exc)
-            err_console.print(f"[red]Failed {operation} for {application.key}: {msg}[/red]")
+        except KubeApiError as exc:
+            err_console.print(f"[red]Failed {operation} for {application.key}: {exc}[/red]")
             err_console.print(
                 "  Hint: check kube context ($KUBE_CONTEXT), permissions, and Argo CD health."
             )
@@ -143,7 +147,7 @@ def disable_sync(
 
     Use --yes to skip confirmation for multi-target matches, --dry-run to show planned targets.
     """
-    client = ArgoClient()
+    client = _argo_client()
     targets = _resolve(client, workload, yes=yes)
     if not targets:
         die("no applications selected")
@@ -160,9 +164,8 @@ def disable_sync(
             console.print(f"Disabling autosync for {application.key} ...")
             client.disable_autosync(application)
             successes.append(application)
-        except ApiException as exc:
-            msg = _format_api_error(exc)
-            err_console.print(f"[red]Failed {operation} for {application.key}: {msg}[/red]")
+        except KubeApiError as exc:
+            err_console.print(f"[red]Failed {operation} for {application.key}: {exc}[/red]")
             err_console.print("  Hint: check kube context ($KUBE_CONTEXT) and permissions.")
             failures.append((application, exc))
         except Exception as exc:
@@ -181,7 +184,7 @@ def enable_sync(
 
     Use --yes to skip confirmation for multi-target matches, --dry-run to show planned targets.
     """
-    client = ArgoClient()
+    client = _argo_client()
     targets = _resolve(client, workload, yes=yes)
     if not targets:
         die("no applications selected")
@@ -198,9 +201,8 @@ def enable_sync(
             console.print(f"Enabling autosync for {application.key} ...")
             client.enable_autosync(application)
             successes.append(application)
-        except ApiException as exc:
-            msg = _format_api_error(exc)
-            err_console.print(f"[red]Failed {operation} for {application.key}: {msg}[/red]")
+        except KubeApiError as exc:
+            err_console.print(f"[red]Failed {operation} for {application.key}: {exc}[/red]")
             err_console.print("  Hint: check kube context ($KUBE_CONTEXT) and permissions.")
             failures.append((application, exc))
         except Exception as exc:
@@ -219,7 +221,7 @@ def scale(
 
     Use --yes to skip confirmation for scale down, --dry-run to show planned action.
     """
-    client = ArgoClient()
+    client = _argo_client()
     match action:
         case "status":
             if dry_run:
@@ -246,9 +248,8 @@ def scale(
             # also apply generic TTY check for up with --dry-run already handled
             try:
                 client.scale_reconcilers(replicas)
-            except ApiException as exc:
-                msg = _format_api_error(exc)
-                err_console.print(f"[red]Failed {operation}: {msg}[/red]")
+            except KubeApiError as exc:
+                err_console.print(f"[red]Failed {operation}: {exc}[/red]")
                 err_console.print("  Hint: check kube context ($KUBE_CONTEXT) and permissions.")
                 raise SystemExit(1) from exc
             except Exception as exc:

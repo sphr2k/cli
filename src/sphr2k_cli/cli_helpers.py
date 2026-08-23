@@ -1,30 +1,12 @@
-# pyright: reportUnknownMemberType=false, reportUnknownArgumentType=false, reportUnknownVariableType=false
 from __future__ import annotations
 
 import sys
 from collections.abc import Sequence
 from typing import Any, TypeVar
 
-from kubernetes.client.exceptions import ApiException
-
 from sphr2k_cli.console import console, die, err_console
 
 T = TypeVar("T")
-
-
-def format_api_error(exc: ApiException) -> str:
-    parts: list[str] = []
-    if exc.status is not None:
-        parts.append(f"status={exc.status}")
-    if exc.reason:
-        parts.append(f"reason={exc.reason}")
-    body = getattr(exc, "body", None)
-    if body:
-        body_str = str(body).strip()
-        if len(body_str) > 500:
-            body_str = body_str[:500] + "..."
-        parts.append(f"body={body_str}")
-    return ", ".join(parts) if parts else str(exc)
 
 
 def confirm_many(keys: Sequence[str], operation: str, yes: bool) -> None:

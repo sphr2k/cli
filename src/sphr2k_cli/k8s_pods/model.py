@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+
+class NoViableShellError(Exception):
+    """Neither ``bash`` nor ``sh`` could be verified in the pod."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,3 +35,32 @@ class Pod:
                 *self.containers,
             )
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerDetail:
+    name: str
+    image: str
+    ready: bool
+    restarts: int
+    state: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PodEvent:
+    timestamp: str
+    type: str
+    reason: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class PodDetails:
+    namespace: str
+    name: str
+    node: str
+    pod_ip: str
+    phase: str
+    labels: dict[str, str]
+    containers: tuple[ContainerDetail, ...] = ()
+    events: tuple[PodEvent, ...] = field(default_factory=tuple)

@@ -4,7 +4,7 @@ import datetime
 from collections.abc import Mapping, Sequence
 from typing import cast
 
-from .model import Pod
+from .model import ContainerDetail, Pod, PodDetails, PodEvent
 
 type JsonObject = Mapping[str, object]
 
@@ -19,6 +19,10 @@ def _sequence(value: object) -> Sequence[object]:
 
 def _string(value: object, default: str = "") -> str:
     return value if isinstance(value, str) else default
+
+
+def _int(value: object, default: int = 0) -> int:
+    return value if isinstance(value, int) else default
 
 
 def _age(created: str) -> str:
@@ -93,3 +97,73 @@ def parse_pod(item: JsonObject) -> Pod:
 
 def parse_pod_list(document: JsonObject) -> list[Pod]:
     return [parse_pod(_object(item)) for item in _sequence(document.get("items"))]
+
+
+def _summarize_state(state: JsonObject) -> str | None:
+    if not state:
+        return None
+    for key in ("running", "waiting", "terminated"):
+        sub = _object(state.get(key))
+        if not sub:
+            continue
+        if key == "running":
+            started = _string(sub.get("startedAt"))
+            detail = f" since {started}" if started else ""
+        elif key == "waiting":
+            detail = f" ({_string(sub.get('reason'))})"
+        else:
+            exit_code = sub.get("exitCode")
+            code = str(exit_code) if exit_code is not None else "?"
+            detail = f" (exit {code}, {_string(sub.get('reason'))})"
+        return f"{key}{detail}"
+    return "unknown"
+
+
+def parse_pod_details(pod: JsonObject, events: Sequence[JsonObject]) -> PodDetails:
+    metadata = _object(pod.get("metadata"))
+    spec = _object(pod.get("spec"))
+    status = _object(pod.get("status"))
+
+    labels = {str(k): str(v) for k, v in _object(metadata.get("labels")).items()}
+
+    statuses = {
+        _string(_object(cs).get("name")): _object(cs)
+        for cs in _sequence(status.get("containerStatuses"))
+    }
+    containers: list[ContainerDetail] = []
+    for c in _sequence(spec.get("containers")):
+        cobj = _object(c)
+        cname = _string(cobj.get("name"))
+        if not cname:
+            continue
+        cs = statuses.get(cname, {})
+        containers.append(
+            ContainerDetail(
+                name=cname,
+                image=_string(cobj.get("image"), "-"),
+                ready=cs.get("ready") is True,
+                restarts=_int(cs.get("restartCount")),
+                state=_summarize_state(_object(cs.get("state"))),
+            )
+        )
+
+    pod_events = tuple(
+        PodEvent(
+            timestamp=_string(ev.get("lastTimestamp")) or _string(ev.get("eventTime")),
+            type=_string(ev.get("type")),
+            reason=_string(ev.get("reason")),
+            message=_string(ev.get("message")),
+        )
+        for ev in events
+    )
+
+    return PodDetails(
+        namespace=_string(metadata.get("namespace")),
+        name=_string(metadata.get("name")),
+        node=_string(spec.get("nodeName")),
+        pod_ip=_string(status.get("podIP")),
+        phase=_string(status.get("phase"), "Unknown"),
+        labels=labels,
+        containers=tuple(containers),
+        events=pod_events,
+    )

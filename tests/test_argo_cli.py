@@ -3,9 +3,9 @@ from __future__ import annotations
 import sys
 
 import pytest
-from kubernetes.client.exceptions import ApiException
 
 from sphr2k_cli.argo import ArgoApplication
+from sphr2k_cli.kube import KubeApiError
 from sphr2k_cli.tools.argo import match_apps
 
 
@@ -61,22 +61,22 @@ class FakeArgoClient:
     def sync(self, app: ArgoApplication, *, force: bool = False) -> None:
         self.sync_calls.append((app.key, force))
         if app.key in self.fail_keys:
-            raise ApiException(status=self.fail_status, reason="Forbidden")
+            raise KubeApiError(status=self.fail_status, reason="Forbidden", body=None)
 
     def disable_autosync(self, app: ArgoApplication) -> None:
         self.disable_calls.append(app.key)
         if app.key in self.fail_keys:
-            raise ApiException(status=403, reason="Forbidden")
+            raise KubeApiError(status=403, reason="Forbidden", body=None)
 
     def enable_autosync(self, app: ArgoApplication) -> None:
         self.enable_calls.append(app.key)
         if app.key in self.fail_keys:
-            raise ApiException(status=500, reason="Internal")
+            raise KubeApiError(status=500, reason="Internal", body=None)
 
     def scale_reconcilers(self, replicas: int) -> None:
         self.scale_calls.append(replicas)
         if replicas == 0 and "fail-scale" in self.fail_keys:
-            raise ApiException(status=403, reason="Forbidden")
+            raise KubeApiError(status=403, reason="Forbidden", body=None)
 
     def reconciler_pod_names(self) -> dict[str, list[str]]:
         return self._reconciler_pods

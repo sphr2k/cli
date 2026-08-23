@@ -8,6 +8,8 @@ from .model import (
     ItemSource,
     PollEvent,
     PollingConfig,
+    ProbeResult,
+    ProbeState,
     RefreshEvent,
     RefreshMode,
     RefreshReason,
@@ -15,6 +17,7 @@ from .model import (
     SelectorBindings,
     SelectorConfig,
     SelectorHooks,
+    Sortable,
 )
 from .runtime import RuntimeUpdate, SelectorRuntime, StaticSource
 from .state import SelectorState
@@ -30,6 +33,8 @@ __all__ = [
     "ItemSource",
     "PollEvent",
     "PollingConfig",
+    "ProbeResult",
+    "ProbeState",
     "RefreshEvent",
     "RefreshMode",
     "RefreshReason",
@@ -40,6 +45,7 @@ __all__ = [
     "SelectorHooks",
     "SelectorRuntime",
     "SelectorState",
+    "Sortable",
     "StaticSource",
     "fuzzy_match",
     "select_many",

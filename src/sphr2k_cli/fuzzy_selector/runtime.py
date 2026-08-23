@@ -1,19 +1,22 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Hashable, Sequence
+from collections.abc import AsyncIterator, Callable, Hashable, Sequence
 from enum import Enum, auto
 
 from .matching import fuzzy_match
 from .model import (
     ActionEvent,
+    Column,
     CompletionProbe,
     PollEvent,
+    ProbeState,
     RefreshEvent,
     RefreshMode,
     RefreshReason,
     SelectionAction,
     SelectorConfig,
+    Sortable,
 )
 from .state import SelectorState
 
@@ -64,6 +67,13 @@ class SelectorRuntime[T, K: Hashable]:
                 await hooks.on_error(error)
                 raise
 
+    def _column_sort_key(self, column: Column[T]) -> Callable[[T], Sortable]:
+        """The sort projection for a column: explicit sort_key or rendered text."""
+        if column.sort_key is not None:
+            return column.sort_key
+        # Default: case-insensitive rendered text (pre-sort_key behavior).
+        return lambda item: column.render(item).casefold()
+
     def visible_items(self) -> tuple[T, ...]:
         visible = tuple(
             item
@@ -75,11 +85,7 @@ class SelectorRuntime[T, K: Hashable]:
             return visible
         column = self._columns[sort_key]
         return tuple(
-            sorted(
-                visible,
-                key=lambda item: column.render(item).casefold(),
-                reverse=self.state.sort_reverse,
-            )
+            sorted(visible, key=self._column_sort_key(column), reverse=self.state.sort_reverse)
         )
 
     def toggle_sort(self, column_key: str) -> None:
@@ -132,6 +138,7 @@ class SelectorRuntime[T, K: Hashable]:
 
         self.state.pending = {self.config.key(item) for item in selected}
         self.state.done.clear()
+        self.state.failed.clear()
         self.state.timed_out.clear()
         self.state.busy = True
         self.state.status = f"{action.label}: {len(selected)} item(s)"
@@ -194,10 +201,19 @@ class SelectorRuntime[T, K: Hashable]:
                     yield update
 
         self.state.busy = False
-        self.state.status = (
-            "poll timed out" if self.state.timed_out else f"✓ {action.label}: complete"
-        )
+        self.state.status = self._activity_status(action.label)
         yield RuntimeUpdate.COMPLETED
+
+    def _activity_status(self, label: str) -> str:
+        """Summarize terminal activity; never renders failure/timeout as success."""
+        parts: list[str] = []
+        if self.state.failed:
+            parts.append(f"{len(self.state.failed)} failed")
+        if self.state.timed_out:
+            parts.append(f"{len(self.state.timed_out)} timed out")
+        if parts:
+            return f"{label}: {', '.join(parts)}"
+        return f"✓ {label}: complete"
 
     async def _poll(
         self,
@@ -210,19 +226,28 @@ class SelectorRuntime[T, K: Hashable]:
 
         while self.state.pending and loop.time() < deadline:
             attempt += 1
-            before = len(self.state.pending)
             await self.load(RefreshReason.POLL)
-            completed = {
-                key for key in self.state.pending if probes[key].complete(self.item_by_key(key))
-            }
-            self.state.pending.difference_update(completed)
-            self.state.done.update(completed)
+            succeeded: set[K] = set()
+            failed: set[K] = set()
+            for key in tuple(self.state.pending):
+                result = probes[key].probe(self.item_by_key(key))
+                match result.state:
+                    case ProbeState.SUCCEEDED:
+                        succeeded.add(key)
+                    case ProbeState.FAILED:
+                        failed.add(key)
+                    case ProbeState.PENDING:
+                        continue
+            self.state.pending.difference_update(succeeded | failed)
+            self.state.done.update(succeeded)
+            self.state.failed.update(failed)
             await self.config.hooks.after_poll(
                 PollEvent(
                     action_id=action_id,
                     attempt=attempt,
                     pending=len(self.state.pending),
-                    completed=before - len(self.state.pending),
+                    succeeded=len(succeeded),
+                    failed=len(failed),
                 )
             )
             yield RuntimeUpdate.PROGRESS
@@ -236,7 +261,8 @@ class SelectorRuntime[T, K: Hashable]:
                 action_id=action_id,
                 attempt=attempt,
                 pending=0,
-                completed=0,
+                succeeded=0,
+                failed=0,
                 timed_out=True,
             )
             await self.config.hooks.on_poll_timeout(event)

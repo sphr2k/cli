@@ -25,13 +25,21 @@ RAW_APPLICATION = {
 }
 
 
-class FakeCustom:
+class FakeSession:
     def __init__(self) -> None:
-        self.body: object | None = None
+        self.bodies: list[object] = []
 
-    def patch_namespaced_custom_object(self, **kwargs):
-        self.body = kwargs["body"]
-        return {}
+    def patch_namespaced_custom_object(
+        self,
+        *,
+        group: str,
+        version: str,
+        namespace: str,
+        plural: str,
+        name: str,
+        body: object,
+    ) -> None:
+        self.bodies.append(body)
 
 
 def application() -> ArgoApplication:
@@ -56,18 +64,16 @@ def test_parse_application_returns_typed_model() -> None:
 
 
 def test_disable_and_enable_autosync_patch_expected_fields() -> None:
-    fake = FakeCustom()
+    fake = FakeSession()
     client = object.__new__(ArgoClient)
-    client.custom = fake
+    client.session = fake
 
     client.disable_autosync(application())
-    assert fake.body is not None
-    disabled = fake.body
+    disabled = fake.bodies[-1]
     assert disabled["spec"]["syncPolicy"]["automated"]["enabled"] is False
 
     client.enable_autosync(application())
-    assert fake.body is not None
-    enabled = fake.body
+    enabled = fake.bodies[-1]
     assert enabled["spec"]["syncPolicy"]["automated"]["enabled"] is True
     annotations = enabled["metadata"]["annotations"]
     assert annotations["ops.homelab.sphr2k.io/autosync-suspended-until"] is None

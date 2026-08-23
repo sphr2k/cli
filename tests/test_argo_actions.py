@@ -9,6 +9,7 @@ from sphr2k_cli.argo.actions import (
 )
 from sphr2k_cli.argo.client import ArgoClient
 from sphr2k_cli.argo.model import ArgoApplication
+from sphr2k_cli.fuzzy_selector import ProbeState
 
 
 class FakeClient(ArgoClient):
@@ -90,16 +91,51 @@ async def test_toggle_autosync_dispatches_per_item_without_kind_switch() -> None
 
 def test_sync_completion_probe_tracks_new_operation() -> None:
     probe = SyncCompletionProbe(initial_started_at="old")
-    assert not probe.complete(app(operation="Running", started="new"))
-    assert probe.complete(app(sync="Synced", operation="Succeeded", started="new"))
+    assert probe.probe(app(operation="Running", started="new")).state is ProbeState.PENDING
+    assert (
+        probe.probe(app(sync="Synced", operation="Succeeded", started="new")).state
+        is ProbeState.SUCCEEDED
+    )
 
 
 def test_sync_completion_probe_has_status_fallback() -> None:
     probe = SyncCompletionProbe(initial_started_at="")
-    assert probe.complete(app(sync="Synced", operation=None, started=""))
+    assert probe.probe(app(sync="Synced", operation=None, started="")).state is ProbeState.SUCCEEDED
+
+
+def test_sync_completion_probe_reports_failed_operation() -> None:
+    probe = SyncCompletionProbe(initial_started_at="old")
+    assert probe.probe(app(operation="Running", started="new")).state is ProbeState.PENDING
+    result = probe.probe(app(sync="OutOfSync", operation="Failed", started="new"))
+    assert result.state is ProbeState.FAILED
+    assert "Failed" in (result.message or "")
+
+
+def test_sync_completion_probe_keeps_polling_unsettled_success() -> None:
+    # New operation succeeded but the app is not settled yet -> keep polling.
+    probe = SyncCompletionProbe(initial_started_at="old")
+    assert probe.probe(app(operation="Running", started="new")).state is ProbeState.PENDING
+    assert (
+        probe.probe(
+            app(sync="OutOfSync", health="Progressing", operation="Succeeded", started="new")
+        ).state
+        is ProbeState.PENDING
+    )
+
+
+def test_sync_completion_probe_disappearance_is_success() -> None:
+    probe = SyncCompletionProbe(initial_started_at="")
+    result = probe.probe(None)
+    assert result.state is ProbeState.SUCCEEDED
+    assert "disappeared" in (result.message or "")
 
 
 def test_refresh_completion_probe_accepts_resource_version_change() -> None:
     probe = RefreshCompletionProbe(initial_resource_version="1")
-    assert not probe.complete(app(sync="OutOfSync", resource_version="1"))
-    assert probe.complete(app(sync="OutOfSync", resource_version="2"))
+    assert probe.probe(app(sync="OutOfSync", resource_version="1")).state is ProbeState.PENDING
+    assert probe.probe(app(sync="OutOfSync", resource_version="2")).state is ProbeState.SUCCEEDED
+
+
+def test_refresh_completion_probe_disappearance_is_success() -> None:
+    probe = RefreshCompletionProbe(initial_resource_version="1")
+    assert probe.probe(None).state is ProbeState.SUCCEEDED

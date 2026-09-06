@@ -62,6 +62,68 @@ class OperationResult:
     context: tuple[tuple[str, str], ...] = ()
 
 
+@dataclass(frozen=True)
+class Header:
+    """A command title followed by aligned, safe context values."""
+
+    title: str
+    context: tuple[tuple[str, str], ...] = ()
+
+    def render(self, console: Console, *, theme: Theme = DEFAULT_THEME) -> None:
+        console.print(Text(self.title, style=theme.heading))
+        for label, value in self.context:
+            console.print(_line(label, value, theme))
+
+
+@dataclass(frozen=True)
+class Progress:
+    """A completed read-only phase line for long-running operations."""
+
+    phase: str
+
+    def complete(
+        self,
+        console: Console,
+        label: str,
+        value: str = "",
+        *,
+        theme: Theme = DEFAULT_THEME,
+    ) -> None:
+        section(console, self.phase, theme=theme)
+        line = Text("  ✓ ", style=theme.success)
+        line.append(label.ljust(28), style=theme.label)
+        if value:
+            line.append(value, style=theme.value)
+        console.print(line)
+
+
+@dataclass(frozen=True)
+class EventStream:
+    """Present external tool output as visible, consistently styled events."""
+
+    def write(self, console: Console, message: str, *, theme: Theme = DEFAULT_THEME) -> None:
+        line = Text("  ✓ ", style=theme.success)
+        line.append(message, style=theme.muted)
+        console.print(line)
+
+
+@dataclass(frozen=True)
+class GroupedList:
+    """A compact list grouped by a domain heading such as an Argo wave."""
+
+    title: str
+    groups: tuple[tuple[str, tuple[str, ...]], ...]
+
+    def render(self, console: Console, *, theme: Theme = DEFAULT_THEME) -> None:
+        section(console, self.title, theme=theme)
+        for group, items in self.groups:
+            console.print(Text(f"  {group}", style=theme.accent))
+            for item in items:
+                line = Text("    ✓ ", style=theme.success)
+                line.append(item, style=theme.value)
+                console.print(line)
+
+
 def _line(label: str, value: str, theme: Theme) -> Text:
     line = Text("  ")
     line.append(label.ljust(18), style=theme.label)
@@ -125,12 +187,13 @@ def run_operation(
     console: Console | None = None,
     err_console: Console | None = None,
 ) -> OperationResult:
+    if console is not None:
+        render_plan(console, plan)
     blocker = next((risk for risk in plan.risks if risk.level == RiskLevel.BLOCKING), None)
     if blocker is not None:
         return OperationResult(False, blocker.message)
     if dry_run:
         if console is not None:
-            render_plan(console, plan)
             section(console, "Result")
             status_line(console, "dry run", "no changes made")
         return OperationResult(True, "dry run", dry_run=True)

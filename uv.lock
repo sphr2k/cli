@@ -680,8 +680,18 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "cyclopts" },
-    { name = "kubernetes" },
     { name = "rich" },
+]
+
+[package.optional-dependencies]
+full = [
+    { name = "kubernetes" },
+    { name = "textual" },
+]
+kubernetes = [
+    { name = "kubernetes" },
+]
+tui = [
     { name = "textual" },
 ]
 
@@ -696,10 +706,12 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cyclopts", specifier = ">=3" },
-    { name = "kubernetes", specifier = ">=30" },
+    { name = "kubernetes", marker = "extra == 'kubernetes'", specifier = ">=30" },
     { name = "rich", specifier = ">=13" },
-    { name = "textual", specifier = ">=0.80" },
+    { name = "sphr2k-cli", extras = ["kubernetes", "tui"], marker = "extra == 'full'" },
+    { name = "textual", marker = "extra == 'tui'", specifier = ">=0.80" },
 ]
+provides-extras = ["kubernetes", "tui", "full"]
 
 [package.metadata.requires-dev]
 dev = [

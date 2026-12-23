@@ -6,7 +6,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: groundbox-2vcpu
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
